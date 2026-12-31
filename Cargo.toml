@@ -1,0 +1,76 @@
+[package]
+name = "takoz"
+version = "0.1.0"
+edition = "2024"
+# Oldest Rust this crate supports; scripts/check.sh checks it. 1.85 is the first with
+# edition 2024. Raise it only when you need a newer feature: the resolver
+# picks dependency versions that support it.
+rust-version = "1.85"
+description = "Finds out why Rust code is slow: whether each scope burns CPU or waits"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/yenilikci/takoz"
+readme = "README.md"
+# Up to 5 each; categories must be crates.io slugs: https://crates.io/category_slugs
+keywords = ["profiling", "performance", "bottleneck", "timing", "cpu"]
+categories = ["development-tools::profiling"]
+# Only these files go into the published crate.
+include = ["src/**", "tests/**", "examples/**", "LICENSE-*", "README.md", "CHANGELOG.md"]
+# Remove this line to publish to crates.io.
+publish = false
+
+[workspace]
+members = ["macros"]
+
+[features]
+default = ["enabled"]
+# Without it nothing is measured and scopes cost nothing.
+enabled = []
+
+[[test]]
+name = "scopes"
+required-features = ["enabled"]
+
+[[test]]
+name = "futures"
+required-features = ["enabled"]
+
+[[test]]
+name = "measure"
+required-features = ["enabled"]
+
+[[test]]
+name = "reasons"
+required-features = ["enabled"]
+
+[[test]]
+name = "tokio"
+required-features = ["enabled"]
+
+[dependencies]
+takoz-macros = { version = "0.1.0", path = "macros" }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { version = "1.55.1", default-features = false, features = ["rt-multi-thread", "macros", "time", "sync"] }
+
+[workspace.lints.rust]
+# Only src/clock.rs and src/wait.rs may use it, to call the operating system.
+unsafe_code = "deny"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+allow_attributes_without_reason = "deny"
+# Noisy on small helpers; add #[must_use] where ignoring a result is a bug.
+must_use_candidate = "allow"

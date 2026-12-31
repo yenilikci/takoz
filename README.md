@@ -1,0 +1,95 @@
+# takoz
+
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+
+Finds out why Rust code is slow: whether each scope burns CPU or waits. A timer says a function took two seconds; takoz says whether to optimise the code or look for what it waits on.
+
+## Install
+
+```sh
+cargo add --git https://github.com/yenilikci/takoz
+```
+
+## Usage
+
+```rust
+#[takoz::measure("fetch_user")] // a whole function, async or not
+async fn fetch_user() {
+    let bytes = takoz::future("download", download()).await; // one future
+    let _scope = takoz::scope("parse"); // from here until the guard is dropped
+    parse(&bytes);
+}
+
+println!("{}", takoz::report());
+```
+
+The report puts the slowest scope first. This is `cargo run --release --example demo`:
+
+```text
+scope            calls      total        max       self   cpu  wait  verdict
+fetch_user           5    152.3ms     30.7ms    152.3ms    0%  100%  waiting: sleep
+save: lock           4     62.6ms     31.3ms     62.6ms    0%  100%  waiting: other thread
+save                 4    104.4ms     42.0ms     41.8ms    0%  100%  waiting: sleep
+sum_squares          1     15.3ms     15.3ms     15.3ms   99%    1%  CPU-bound
+```
+
+- **total** is the elapsed time and **max** the longest call. **self** leaves out what was measured inside the scope, and the columns after it are about self.
+- **CPU-bound** (80% CPU or more): make the code do less work. A profiler such as [samply](https://github.com/mstange/samply) shows where.
+- **waiting** (20% CPU or less): look at what it waits for. A CPU flame graph hardly shows this time.
+- **mixed**: in between. Split it into smaller scopes.
+- **nested**: nearly all of the time is in scopes inside this one. Look at those.
+
+On Windows takoz also finds out what a scope waited for the longest, without changes to your code:
+
+| Reason | What it covers |
+|---|---|
+| sleep | timers |
+| I/O | files, sockets, pipes |
+| other thread | locks, channels, condition variables, joins |
+| async | a future that was not ready, on every platform |
+| other | anything else, such as the end of another program |
+
+An async function that shows sleep, I/O or other thread instead of async blocks its runtime: it waits inside a poll, and no other task can use that thread.
+
+`takoz::report().to_json()` gives the same numbers to scripts.
+
+To leave the calls in your code but measure nothing, depend on takoz with `default-features = false` and turn on its `enabled` feature when you profile.
+
+## Limits
+
+- On Linux and macOS it says that a scope waits, not what for. Put a scope around each suspect to find out.
+- The reason comes from a look every 5 ms, so it can be missing for a scope that waited only a few milliseconds in all. It relies on Windows calls that Microsoft does not document in full; if one stops working, the reason is missing and the rest still works.
+- Waiting also covers a thread that is ready to run on a machine that is too busy.
+- Do not hold a `scope` across an `.await`; use `#[measure]` or `future` there.
+- A scope, and each poll of a measured future, costs between 0.4 and 4 µs on the Windows machine it was measured on. Do not put one in a tight inner loop.
+- It runs on Windows and Unix. On other targets, such as WebAssembly, it compiles only with `default-features = false`.
+
+## Alternatives
+
+[hotpath](https://github.com/pawurb/hotpath-rs) does much more: memory, locks, channels, SQL, HTTP, a live dashboard and CI comparisons. It also separates CPU work from waiting, by sampling with samply. Choose it when you want a full profiling toolkit. Takoz is for a quick answer: it reads the CPU clock of the thread around each scope, needs no other program, and puts the verdict in one table. On Windows it names the reason for a wait without wrapping your locks and streams.
+
+## Development
+
+Requires [rustup](https://rustup.rs). The toolchain version comes from `rust-toolchain.toml`.
+
+```sh
+cargo fmt --all
+scripts/check.sh   # every check; it says what to install if a tool is missing
+```
+
+On Windows, run the script from Git Bash. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
+
+## Security
+
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

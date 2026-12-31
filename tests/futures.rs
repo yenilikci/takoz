@@ -1,0 +1,168 @@
+//! Measures futures with a small executor. Limits are loose because the machine
+//! may be busy.
+
+use std::future::poll_fn;
+use std::pin::pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
+use std::time::{Duration, Instant};
+
+use takoz::{ScopeStats, future, scope};
+
+const WORK: Duration = Duration::from_millis(60);
+
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    loop {
+        match future.as_mut().poll(&mut cx) {
+            Poll::Ready(output) => return output,
+            Poll::Pending => thread::park(),
+        }
+    }
+}
+
+async fn sleep(time: Duration) {
+    let end = Instant::now() + time;
+    let mut started = false;
+    poll_fn(|cx| {
+        if Instant::now() >= end {
+            return Poll::Ready(());
+        }
+        if !started {
+            started = true;
+            let waker = cx.waker().clone();
+            thread::spawn(move || {
+                thread::sleep(end.saturating_duration_since(Instant::now()));
+                waker.wake();
+            });
+        }
+        Poll::Pending
+    })
+    .await;
+}
+
+fn spin() {
+    let start = Instant::now();
+    while start.elapsed() < WORK {
+        std::hint::spin_loop();
+    }
+}
+
+fn stats(name: &str) -> ScopeStats {
+    let report = takoz::report();
+    let found = report.scopes().iter().find(|scope| scope.name() == name);
+    found.expect("scope is in the report").clone()
+}
+
+#[test]
+fn time_between_polls_is_waiting() {
+    block_on(future("async sleep", sleep(WORK)));
+    let stats = stats("async sleep");
+    assert_eq!(stats.calls(), 1);
+    assert!(stats.total() >= WORK, "{stats:?}");
+    assert!(stats.cpu_share() < 0.2, "{stats:?}");
+    assert_eq!(stats.wait_reason(), Some(takoz::WaitReason::Async));
+}
+
+#[test]
+fn work_in_polls_is_cpu_time() {
+    block_on(future("async spin", async {
+        spin();
+        sleep(Duration::from_millis(1)).await;
+        spin();
+    }));
+    let stats = stats("async spin");
+    assert!(stats.total() >= WORK * 2, "{stats:?}");
+    assert!(stats.cpu_share() > 0.5, "{stats:?}");
+}
+
+#[test]
+fn a_parent_is_not_charged_for_what_runs_inside_it() {
+    block_on(future("async outer", async {
+        sleep(WORK).await;
+        future("async inner", sleep(WORK)).await;
+        let _scope = scope("sync inner");
+        spin();
+    }));
+    let outer = stats("async outer");
+    assert!(outer.total() >= WORK * 3, "{outer:?}");
+    assert!(outer.self_time() >= WORK, "{outer:?}");
+    assert!(
+        outer.self_time() <= outer.total().saturating_sub(WORK * 2),
+        "{outer:?}"
+    );
+    assert!(outer.cpu_share() < 0.2, "{outer:?}");
+}
+
+#[test]
+fn cancelled_futures_are_charged_to_their_parent() {
+    {
+        let _around = scope("around");
+        thread::sleep(WORK);
+        let mut cancelled = Box::pin(future("cancelled", async {
+            future("cancelled inner", sleep(WORK * 100)).await;
+        }));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(cancelled.as_mut().poll(&mut cx).is_pending());
+        thread::sleep(WORK);
+    }
+    let (around, cancelled) = (stats("around"), stats("cancelled"));
+    assert_eq!(cancelled.calls(), 1);
+    assert_eq!(stats("cancelled inner").calls(), 1);
+    assert!(cancelled.self_time() < WORK / 2, "{cancelled:?}");
+    // The first sleep. Charged for both cancelled futures, it would be zero.
+    assert!(around.self_time() >= WORK, "{around:?}");
+}
+
+#[test]
+fn a_future_can_move_between_threads() {
+    let mut moved = Box::pin(future("moved", async {
+        spin();
+        std::future::poll_fn({
+            let mut first = true;
+            move |_| {
+                if std::mem::take(&mut first) {
+                    Poll::Pending
+                } else {
+                    Poll::Ready(())
+                }
+            }
+        })
+        .await;
+        spin();
+    }));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(moved.as_mut().poll(&mut cx).is_pending());
+    thread::spawn(move || block_on(moved)).join().unwrap();
+    let stats = stats("moved");
+    assert_eq!(stats.calls(), 1);
+    assert!(stats.self_cpu() > WORK, "{stats:?}");
+}
+
+#[test]
+fn a_panic_in_a_poll_closes_the_future() {
+    let result = thread::spawn(|| {
+        let caught = std::panic::catch_unwind(|| {
+            block_on(future("async panic", async { panic!("on purpose") }));
+        });
+        assert!(caught.is_err());
+        // A frame left open would count this as recursion, with no total.
+        block_on(future("async panic", sleep(WORK)));
+    })
+    .join();
+    assert!(result.is_ok());
+    let stats = stats("async panic");
+    assert_eq!(stats.calls(), 2);
+    assert!(stats.total() >= WORK, "{stats:?}");
+}

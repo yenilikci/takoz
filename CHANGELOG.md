@@ -1,0 +1,12 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- `#[measure]`, `scope` and `future` measure the elapsed time and CPU time of a function, a piece of code and a future, on any thread and async runtime.
+- `report` sums the scopes by name and says for each one whether it is CPU-bound, waiting, mixed or nested. It prints as a table, and `to_json` returns it as JSON.
+- On Windows the report names what a scope waits for: sleep, I/O, another thread or something else. Futures have the reason async on every platform.
+- `default-features = false` turns all measuring off.
