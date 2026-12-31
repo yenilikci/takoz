@@ -23,7 +23,7 @@
 //!
 //! # What a scope waits for
 //!
-//! On Windows the report also names the [`WaitReason`]. The code needs no
+//! On Windows and Linux the report also names the [`WaitReason`]. The code needs no
 //! changes for it: from the first scope on, a background thread looks every 5 ms
 //! at what the threads with an open scope wait for. It stops while there are
 //! none.
@@ -46,9 +46,17 @@ mod clock;
 #[cfg(feature = "enabled")]
 mod engine;
 mod report;
-#[cfg(all(feature = "enabled", windows))]
+#[cfg(feature = "enabled")]
 mod sampler;
-#[cfg(all(feature = "enabled", windows))]
+#[cfg(feature = "enabled")]
+#[cfg_attr(windows, path = "wait_windows.rs")]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    path = "wait_linux.rs"
+)]
 mod wait;
 
 use std::marker::PhantomData;

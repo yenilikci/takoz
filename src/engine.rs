@@ -9,29 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::clock;
 use crate::report::{Stats, Totals, WaitReason, Waits};
-#[cfg(windows)]
 use crate::sampler::Probe;
-
-/// Finding out what a thread waits for works only on Windows so far.
-#[cfg(not(windows))]
-struct Probe;
-
-#[cfg(not(windows))]
-impl Probe {
-    fn new() -> Self {
-        Self
-    }
-
-    #[allow(clippy::unused_self, reason = "the same calls as on Windows")]
-    fn take(&self, _open: bool) -> Waits {
-        Waits::default()
-    }
-
-    #[allow(clippy::unused_self, reason = "the same calls as on Windows")]
-    fn may_have_waited(&self, _waits: &Waits) -> bool {
-        true
-    }
-}
 
 /// A poll that waits this long keeps other tasks from running. Shorter waits
 /// are common even in good code, such as for a lock that is held briefly.
@@ -112,13 +90,14 @@ impl ThreadState {
         self.next_id += 1;
         self.open.reserve(1);
         self.collect_waits(true);
-        // Wall time starts before and ends after CPU time, so CPU <= wall.
-        let wall = Instant::now();
+        // The CPU clock is slow to read. Read outside the elapsed time, it does
+        // not make short scopes look as if they wait.
+        let cpu = clock::thread_cpu_time();
         self.open.push(Frame {
             id,
             name,
-            wall,
-            cpu: clock::thread_cpu_time(),
+            wall: Instant::now(),
+            cpu,
             waits: Waits::default(),
             children: Spent::default(),
             poll,
@@ -139,15 +118,16 @@ impl ThreadState {
 
     /// Closes a frame. Returns its index, what it spent and what its children did.
     fn close(&mut self, id: u64) -> Option<(usize, Frame, Spent)> {
-        let cpu = clock::thread_cpu_time();
         let wall = Instant::now();
+        let cpu = clock::thread_cpu_time();
         // By id, not by popping: guards can be dropped in any order.
         let index = self.open.iter().rposition(|frame| frame.id == id)?;
         self.collect_waits(self.open.len() > 1);
         let mut frame = self.open.remove(index);
+        let wall = wall - frame.wall;
         let spent = Spent {
-            wall: wall - frame.wall,
-            cpu: cpu.saturating_sub(frame.cpu),
+            wall,
+            cpu: cpu.saturating_sub(frame.cpu).min(wall),
             suspended: Duration::ZERO,
         };
         let idle = spent.wall.saturating_sub(spent.cpu);

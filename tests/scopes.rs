@@ -3,7 +3,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use takoz::{ScopeStats, scope};
+use takoz::{ScopeStats, Verdict, scope};
 
 const WORK: Duration = Duration::from_millis(60);
 
@@ -34,6 +34,20 @@ fn tells_cpu_work_from_waiting() {
     assert!(spin.cpu_share() > 0.25, "{spin:?}");
     assert!(sleep.cpu_share() < 0.2, "{sleep:?}");
     assert!(spin.total() >= WORK && sleep.total() >= WORK);
+}
+
+#[test]
+fn short_scopes_do_not_look_like_waiting() {
+    // Losing the CPU once spoils a try, so one good try is enough.
+    let good = ["short 1", "short 2", "short 3", "short 4", "short 5"]
+        .into_iter()
+        .any(|name| {
+            for _ in 0..10_000 {
+                drop(scope(name));
+            }
+            stats(name).verdict() == Verdict::CpuBound
+        });
+    assert!(good, "{}", takoz::report());
 }
 
 #[test]

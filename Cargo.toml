@@ -63,7 +63,7 @@ workspace = true
 tokio = { version = "1.55.1", default-features = false, features = ["rt-multi-thread", "macros", "time", "sync"] }
 
 [workspace.lints.rust]
-# Only src/clock.rs and src/wait.rs may use it, to call the operating system.
+# Only src/clock.rs and src/wait_windows.rs may use it, to call the operating system.
 unsafe_code = "deny"
 missing_docs = "warn"
 missing_debug_implementations = "warn"

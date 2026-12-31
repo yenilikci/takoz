@@ -147,7 +147,7 @@ impl ScopeStats {
     /// What the scope itself waited for the longest.
     ///
     /// It comes from samples, so it can be missing for a scope that waited only
-    /// a few milliseconds in all. Outside Windows it is always missing, except
+    /// a few milliseconds in all. Outside Windows and Linux it is always missing, except
     /// for futures.
     pub fn wait_reason(&self) -> Option<WaitReason> {
         self.totals.waits.longest()
@@ -157,7 +157,7 @@ impl ScopeStats {
     /// the thread could not run other tasks. Zero if it did not.
     ///
     /// Only waits of 10 ms or more in one poll count, and only polls of futures
-    /// that are measured. Outside Windows, takoz cannot tell such a wait from a
+    /// that are measured. Outside Windows and Linux, takoz cannot tell such a wait from a
     /// machine that is too busy to run the thread.
     ///
     /// Use what the runtime offers instead, such as `tokio::time::sleep`, or

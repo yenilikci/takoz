@@ -13,7 +13,7 @@ Run both in one shell command (`cargo fmt --all && scripts/check.sh`) before you
 
 ## Rules
 
-- The lints in `Cargo.toml` enforce the code rules: no `unsafe` outside `src/clock.rs` and `src/wait.rs`, no `unwrap`/`expect`/`panic!` outside tests, docs with `# Errors` and `# Panics` sections on public items. Fix the code. An `#[allow]` needs `reason = "..."`; a lint enforces that.
+- The lints in `Cargo.toml` enforce the code rules: no `unsafe` outside `src/clock.rs` and `src/wait_windows.rs`, no `unwrap`/`expect`/`panic!` outside tests, docs with `# Errors` and `# Panics` sections on public items. Fix the code. An `#[allow]` needs `reason = "..."`; a lint enforces that.
 - Doc examples use `?`, not `unwrap`.
 - A new dependency: add it with `cargo add`, which picks a version that fits `rust-version`. Check its licence against `deny.toml` and prefer `default-features = false`.
 - Commit `Cargo.lock`; the checks run with `--locked`.

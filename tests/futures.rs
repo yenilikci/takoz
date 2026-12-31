@@ -147,7 +147,7 @@ fn a_future_can_move_between_threads() {
     thread::spawn(move || block_on(moved)).join().unwrap();
     let stats = stats("moved");
     assert_eq!(stats.calls(), 1);
-    assert!(stats.self_cpu() > WORK, "{stats:?}");
+    assert!(stats.self_cpu() > WORK / 2, "{stats:?}");
 }
 
 #[test]

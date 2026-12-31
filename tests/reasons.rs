@@ -1,6 +1,6 @@
-//! What Windows says a thread waits for, for each way to wait in the standard
+//! What the system says a thread waits for, for each way to wait in the standard
 //! library.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "linux"))]
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

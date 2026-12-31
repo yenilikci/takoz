@@ -24,7 +24,7 @@ Thanks for your interest in takoz.
 
 ## Code rules
 
-- No `unsafe` code outside `src/clock.rs` and `src/wait.rs`, which call the operating system. Explain each use with a `SAFETY` comment.
+- No `unsafe` code outside `src/clock.rs` and `src/wait_windows.rs`, which call the operating system. Explain each use with a `SAFETY` comment.
 - No `unwrap`, `expect` or `panic!` outside tests. Return errors instead.
 - Public items need doc comments, with `# Errors` and `# Panics` sections where they apply, and examples that use `?`, not `unwrap`.
 - A new dependency must have a licence that `deny.toml` allows. Prefer `default-features = false`.

@@ -39,7 +39,7 @@ sum_squares          1     15.3ms     15.3ms     15.3ms   99%    1%  CPU-bound
 - **mixed**: in between. Split it into smaller scopes.
 - **nested**: nearly all of the time is in scopes inside this one. Look at those.
 
-On Windows takoz also finds out what a scope waited for the longest, without changes to your code:
+On Windows and Linux takoz also finds out what a scope waited for the longest, without changes to your code:
 
 | Reason | What it covers |
 |---|---|
@@ -67,17 +67,17 @@ To leave the calls in your code but measure nothing, depend on takoz with `defau
 
 ## Limits
 
-- On Linux and macOS it says that a scope waits, not what for. Put a scope around each suspect to find out.
-- The reason comes from a look every 5 ms, so it can be missing for a scope that waited only a few milliseconds in all. It relies on Windows calls that Microsoft does not document in full; if one stops working, the reason is missing and the rest still works.
+- On macOS it says that a scope waits, not what for. Put a scope around each suspect to find out.
+- The reason comes from a look every 5 ms, so it can be missing for a scope that waited only a few milliseconds in all. On Windows it relies on calls that Microsoft does not document in full, and on Linux (x86-64 and Arm64) on `/proc`, which some sandboxes hide. If that fails, the reason is missing and the rest still works.
 - Waiting also covers a thread that is ready to run on a machine that is too busy.
-- Outside Windows, code can be reported as blocking the runtime when the machine was only too busy to run the thread.
+- On macOS, code can be reported as blocking the runtime when the machine was only too busy to run the thread.
 - Do not hold a `scope` across an `.await`; use `#[measure]` or `future` there.
-- A scope, and each poll of a measured future, costs between 0.4 and 4 µs on the Windows machine it was measured on. Do not put one in a tight inner loop.
+- A scope, and each poll of a measured future, costs about 0.5 µs, and on a busy machine it was up to 4 µs. Do not put one in a tight inner loop.
 - It runs on Windows and Unix. On other targets, such as WebAssembly, it compiles only with `default-features = false`.
 
 ## Alternatives
 
-[hotpath](https://github.com/pawurb/hotpath-rs) does much more: memory, locks, channels, SQL, HTTP, a live dashboard and CI comparisons. It also separates CPU work from waiting, by sampling with samply. Choose it when you want a full profiling toolkit. [samply](https://github.com/mstange/samply) needs no changes to your code and, on Windows and macOS, also records the stacks of waiting threads. Choose it to find slow code you do not suspect yet. Takoz is for a quick answer: it reads the CPU clock of the thread around each scope, needs no other program, and puts the verdict in one table. On Windows it names the reason for a wait without wrapping your locks and streams.
+[hotpath](https://github.com/pawurb/hotpath-rs) does much more: memory, locks, channels, SQL, HTTP, a live dashboard and CI comparisons. It also separates CPU work from waiting, by sampling with samply. Choose it when you want a full profiling toolkit. [samply](https://github.com/mstange/samply) needs no changes to your code and, on Windows and macOS, also records the stacks of waiting threads. Choose it to find slow code you do not suspect yet. Takoz is for a quick answer: it reads the CPU clock of the thread around each scope, needs no other program, and puts the verdict in one table. On Windows and Linux it names the reason for a wait without wrapping your locks and streams.
 
 ## Development
 

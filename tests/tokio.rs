@@ -184,7 +184,7 @@ async fn blocking_the_runtime() {
     let table = takoz::report().to_string();
     assert_eq!(table.matches("blocks the runtime").count(), 2, "{table}");
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         use takoz::WaitReason;
         assert_eq!(stats("blocks").wait_reason(), Some(WaitReason::Sleep));

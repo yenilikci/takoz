@@ -1,6 +1,6 @@
 //! On a busy machine a thread loses the CPU in the middle of a poll. That is not
 //! the fault of the code. In a file of its own: it slows down every other test.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "linux"))]
 
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
