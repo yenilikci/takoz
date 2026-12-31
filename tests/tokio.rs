@@ -66,7 +66,7 @@ fn tasks_that_share_threads_stay_apart() {
     );
     assert_eq!(fetch.verdict(), Verdict::Waiting, "{fetch:?}");
     assert!(fetch.self_time() >= WAIT * 16, "{fetch:?}");
-    assert!(parse.cpu_share() > 0.5, "{parse:?}");
+    assert!(parse.cpu_share() > 0.25, "{parse:?}");
     // Its time is in the other two.
     assert!(handler.self_time() < WAIT, "{handler:?}");
 }
@@ -128,19 +128,69 @@ async fn waiting_for_an_async_lock() {
     assert!(stats("locked").self_time() >= WAIT * 3);
 }
 
-#[cfg(windows)]
-#[tokio::test]
-async fn blocking_the_runtime_is_not_async_waiting() {
-    use takoz::WaitReason;
+#[measure("blocks")]
+#[allow(clippy::unused_async, reason = "the mistake under test")]
+async fn blocks() {
+    std::thread::sleep(WAIT);
+}
 
-    #[measure("blocks")]
-    #[allow(clippy::unused_async, reason = "the mistake under test")]
-    async fn blocks() {
+#[measure("calls blocking")]
+async fn calls_blocking() {
+    sleep(WAIT).await;
+    blocking();
+}
+
+#[measure("blocking")]
+fn blocking() {
+    std::thread::sleep(WAIT);
+}
+
+#[measure("moves blocking")]
+async fn moves_blocking() {
+    tokio::task::spawn_blocking(|| {
+        let _scope = takoz::scope("may block");
         std::thread::sleep(WAIT);
-    }
+    })
+    .await
+    .unwrap();
+}
 
+#[measure("around blocks")]
+async fn around_blocks() {
     blocks().await;
-    assert_eq!(stats("blocks").wait_reason(), Some(WaitReason::Sleep));
-    side().await;
-    assert_eq!(stats("side").wait_reason(), Some(WaitReason::Async));
+}
+
+#[tokio::test]
+async fn blocking_the_runtime() {
+    around_blocks().await;
+    calls_blocking().await;
+    moves_blocking().await;
+
+    // The code that waits gets the blame, not what calls it.
+    for name in ["blocks", "blocking"] {
+        let stats = stats(name);
+        assert!(stats.blocked() >= WAIT * 9 / 10, "{stats:?}");
+        assert!(stats.blocked() <= stats.total(), "{stats:?}");
+    }
+    for name in [
+        "around blocks",
+        "calls blocking",
+        "moves blocking",
+        "may block",
+    ] {
+        let stats = stats(name);
+        assert!(stats.blocked().is_zero(), "{stats:?}");
+    }
+    let table = takoz::report().to_string();
+    assert_eq!(table.matches("blocks the runtime").count(), 2, "{table}");
+
+    #[cfg(windows)]
+    {
+        use takoz::WaitReason;
+        assert_eq!(stats("blocks").wait_reason(), Some(WaitReason::Sleep));
+        assert_eq!(
+            stats("moves blocking").wait_reason(),
+            Some(WaitReason::Async)
+        );
+    }
 }

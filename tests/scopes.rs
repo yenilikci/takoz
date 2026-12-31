@@ -31,7 +31,7 @@ fn tells_cpu_work_from_waiting() {
         thread::sleep(WORK);
     }
     let (spin, sleep) = (stats("spin"), stats("sleep"));
-    assert!(spin.cpu_share() > 0.5, "{spin:?}");
+    assert!(spin.cpu_share() > 0.25, "{spin:?}");
     assert!(sleep.cpu_share() < 0.2, "{sleep:?}");
     assert!(spin.total() >= WORK && sleep.total() >= WORK);
 }

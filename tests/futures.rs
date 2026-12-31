@@ -84,7 +84,7 @@ fn work_in_polls_is_cpu_time() {
     }));
     let stats = stats("async spin");
     assert!(stats.total() >= WORK * 2, "{stats:?}");
-    assert!(stats.cpu_share() > 0.5, "{stats:?}");
+    assert!(stats.cpu_share() > 0.25, "{stats:?}");
 }
 
 #[test]

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::engine::lock;
 use crate::report::Waits;
-use crate::wait::ThreadHandle;
+use crate::wait::{ThreadHandle, raise_priority};
 
 const INTERVAL: Duration = Duration::from_millis(5);
 /// Looks without an open scope before the sampler goes to sleep.
@@ -62,6 +62,12 @@ impl Probe {
         }
         waits.unwrap_or_default()
     }
+
+    /// Whether time off the CPU can have been a wait. Without one in `waits` the
+    /// thread was ready to run, and other programs had the CPU.
+    pub(crate) fn may_have_waited(&self, waits: &Waits) -> bool {
+        self.0.is_none() || waits.longest().is_some()
+    }
 }
 
 impl Drop for Probe {
@@ -73,6 +79,8 @@ impl Drop for Probe {
 }
 
 fn run() {
+    // Otherwise it sees nothing on a busy machine. It runs for microseconds.
+    raise_priority();
     loop {
         let mut last = Instant::now();
         let mut unused = 0;
