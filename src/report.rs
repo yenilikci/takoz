@@ -12,6 +12,7 @@ pub(crate) struct Totals {
     pub(crate) self_time: Duration,
     pub(crate) self_cpu: Duration,
     pub(crate) waits: Waits,
+    pub(crate) blocked: Duration,
 }
 
 /// Time per [`WaitReason`].
@@ -33,7 +34,7 @@ impl Waits {
         }
     }
 
-    fn longest(&self) -> Option<WaitReason> {
+    pub(crate) fn longest(&self) -> Option<WaitReason> {
         let waits = WaitReason::ALL.into_iter().zip(self.0);
         let (reason, time) = waits.max_by_key(|&(_, time)| time)?;
         (!time.is_zero()).then_some(reason)
@@ -71,8 +72,8 @@ impl Report {
     ///
     /// Each object has `name`, `calls`, `total_ns`, `max_ns`, `self_ns`,
     /// `self_cpu_ns`, `verdict` (`cpu_bound`, `waiting`, `mixed` or
-    /// `nested`) and
-    /// `wait_reason` (`sleep`, `io`, `other_thread`, `async`, `other` or null).
+    /// `nested`), `wait_reason` (`sleep`, `io`, `other_thread`, `async`, `other`
+    /// or null) and `blocked_ns`.
     pub fn to_json(&self) -> String {
         let scopes: Vec<_> = self.scopes.iter().map(ScopeStats::to_json).collect();
         format!("[{}]", scopes.join(","))
@@ -152,6 +153,20 @@ impl ScopeStats {
         self.totals.waits.longest()
     }
 
+    /// How long the scope blocked an async runtime: it waited inside a poll, and
+    /// the thread could not run other tasks. Zero if it did not.
+    ///
+    /// Only waits of 10 ms or more in one poll count, and only polls of futures
+    /// that are measured. Outside Windows, takoz cannot tell such a wait from a
+    /// machine that is too busy to run the thread.
+    ///
+    /// Use what the runtime offers instead, such as `tokio::time::sleep`, or
+    /// move the work to a thread where it may block, as with
+    /// `tokio::task::spawn_blocking`.
+    pub fn blocked(&self) -> Duration {
+        self.totals.blocked
+    }
+
     fn to_json(&self) -> String {
         let verdict = match self.verdict() {
             Verdict::CpuBound => "cpu_bound",
@@ -168,13 +183,14 @@ impl ScopeStats {
             Some(WaitReason::Other) => r#""other""#,
         };
         format!(
-            r#"{{"name":"{}","calls":{},"total_ns":{},"max_ns":{},"self_ns":{},"self_cpu_ns":{},"verdict":"{verdict}","wait_reason":{reason}}}"#,
+            r#"{{"name":"{}","calls":{},"total_ns":{},"max_ns":{},"self_ns":{},"self_cpu_ns":{},"verdict":"{verdict}","wait_reason":{reason},"blocked_ns":{}}}"#,
             escape(self.name),
             self.calls(),
             self.total().as_nanos(),
             self.max().as_nanos(),
             self.self_time().as_nanos(),
             self.self_cpu().as_nanos(),
+            self.blocked().as_nanos(),
         )
     }
 }
@@ -296,6 +312,9 @@ impl fmt::Display for Report {
             {
                 write!(f, ": {reason}")?;
             }
+            if !scope.blocked().is_zero() {
+                write!(f, ", blocks the runtime for {:.1?}", scope.blocked())?;
+            }
         }
         Ok(())
     }
@@ -313,6 +332,7 @@ mod tests {
             self_time: Duration::from_millis(self_ms),
             self_cpu: Duration::from_millis(cpu_ms),
             waits: Waits::default(),
+            blocked: Duration::ZERO,
         };
         (name, totals)
     }
@@ -342,10 +362,11 @@ mod tests {
         load.1
             .waits
             .add(WaitReason::Sleep, Duration::from_millis(200));
+        load.1.blocked = Duration::from_millis(150);
         let report = Report::new(Stats::from([parse, load]));
         let expected = "\
 scope          calls      total        max       self   cpu  wait  verdict
-load_user          2       2.2s       1.1s       2.2s    4%   96%  waiting: I/O
+load_user          2       2.2s       1.1s       2.2s    4%   96%  waiting: I/O, blocks the runtime for 150.0ms
 parse              2    840.0ms    420.0ms    840.0ms   98%    2%  CPU-bound";
         assert_eq!(report.to_string(), expected);
     }
@@ -371,7 +392,7 @@ parse              2    840.0ms    420.0ms    840.0ms   98%    2%  CPU-bound";
         let report = Report::new(Stats::from([stats("a\"b\\c\n", 4, 0)]));
         let expected = concat!(
             r#"[{"name":"a\"b\\c\u000a","calls":2,"total_ns":4000000,"max_ns":2000000,"#,
-            r#""self_ns":4000000,"self_cpu_ns":0,"verdict":"waiting","wait_reason":null}]"#
+            r#""self_ns":4000000,"self_cpu_ns":0,"verdict":"waiting","wait_reason":null,"blocked_ns":0}]"#
         );
         assert_eq!(report.to_json(), expected);
     }

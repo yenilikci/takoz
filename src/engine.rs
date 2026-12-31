@@ -26,7 +26,16 @@ impl Probe {
     fn take(&self, _open: bool) -> Waits {
         Waits::default()
     }
+
+    #[allow(clippy::unused_self, reason = "the same calls as on Windows")]
+    fn may_have_waited(&self, _waits: &Waits) -> bool {
+        true
+    }
 }
+
+/// A poll that waits this long keeps other tasks from running. Shorter waits
+/// are common even in good code, such as for a lock that is held briefly.
+const BLOCKED: Duration = Duration::from_millis(10);
 
 /// Every thread writes to its own map, so scopes on different threads never
 /// wait for each other. That would show up in the very numbers we report.
@@ -57,6 +66,12 @@ struct Frame {
     cpu: Duration,
     waits: Waits,
     children: Spent,
+    /// Whether this is one poll of a future.
+    poll: bool,
+    /// Time off the CPU in the frames that were inside this one.
+    inner_idle: Duration,
+    /// Time this frame itself blocked the async runtime.
+    blocked: Duration,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -92,7 +107,7 @@ impl ThreadState {
         }
     }
 
-    fn open(&mut self, name: &'static str) -> u64 {
+    fn open(&mut self, name: &'static str, poll: bool) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         self.open.reserve(1);
@@ -106,6 +121,9 @@ impl ThreadState {
             cpu: clock::thread_cpu_time(),
             waits: Waits::default(),
             children: Spent::default(),
+            poll,
+            inner_idle: Duration::ZERO,
+            blocked: Duration::ZERO,
         });
         id
     }
@@ -126,12 +144,22 @@ impl ThreadState {
         // By id, not by popping: guards can be dropped in any order.
         let index = self.open.iter().rposition(|frame| frame.id == id)?;
         self.collect_waits(self.open.len() > 1);
-        let frame = self.open.remove(index);
+        let mut frame = self.open.remove(index);
         let spent = Spent {
             wall: wall - frame.wall,
             cpu: cpu.saturating_sub(frame.cpu),
             suspended: Duration::ZERO,
         };
+        let idle = spent.wall.saturating_sub(spent.cpu);
+        let outer = &mut self.open[..index];
+        let in_poll = frame.poll || outer.iter().any(|outer| outer.poll);
+        if let Some(parent) = outer.last_mut() {
+            parent.inner_idle += idle;
+        }
+        let own_idle = idle.saturating_sub(frame.inner_idle);
+        if in_poll && own_idle >= BLOCKED && self.probe.may_have_waited(&frame.waits) {
+            frame.blocked = own_idle;
+        }
         Some((index, frame, spent))
     }
 
@@ -143,6 +171,7 @@ impl ThreadState {
         spent: Spent,
         children: Spent,
         waits: Waits,
+        blocked: Duration,
     ) {
         if let Some(parent) = parent.and_then(|index| self.open.get_mut(index)) {
             parent.children.add(spent);
@@ -160,6 +189,7 @@ impl ThreadState {
             self_time: spent.wall.saturating_sub(children.wall),
             self_cpu: spent.cpu.saturating_sub(children.cpu),
             waits,
+            blocked,
         };
         add(lock(&self.stats).entry(name).or_default(), call);
     }
@@ -183,6 +213,7 @@ fn add(into: &mut Totals, from: Totals) {
     into.self_time += from.self_time;
     into.self_cpu += from.self_cpu;
     into.waits.merge(from.waits);
+    into.blocked += from.blocked;
 }
 
 fn merge(into: &mut Stats, from: &Stats) {
@@ -206,7 +237,7 @@ pub(crate) struct ScopeId(Option<u64>);
 
 impl ScopeId {
     pub(crate) fn open(name: &'static str) -> Self {
-        Self(with_thread(|thread| thread.open(name)))
+        Self(with_thread(|thread| thread.open(name, false)))
     }
 }
 
@@ -216,7 +247,14 @@ impl Drop for ScopeId {
         with_thread(|thread| {
             if let Some((index, frame, spent)) = thread.close(id) {
                 let parent = index.checked_sub(1);
-                thread.record(parent, frame.name, spent, frame.children, frame.waits);
+                thread.record(
+                    parent,
+                    frame.name,
+                    spent,
+                    frame.children,
+                    frame.waits,
+                    frame.blocked,
+                );
             }
         });
     }
@@ -241,11 +279,12 @@ struct Task {
     polled: Spent,
     children: Spent,
     waits: Waits,
+    blocked: Duration,
 }
 
 impl Task {
     fn poll(&mut self) -> TaskPoll<'_> {
-        let id = with_thread(|thread| thread.open(self.name));
+        let id = with_thread(|thread| thread.open(self.name, true));
         TaskPoll { task: self, id }
     }
 }
@@ -262,7 +301,14 @@ impl Drop for Task {
         self.waits.add(WaitReason::Async, suspended);
         with_thread(|thread| {
             let parent = thread.open.len().checked_sub(1);
-            thread.record(parent, self.name, spent, self.children, self.waits);
+            thread.record(
+                parent,
+                self.name,
+                spent,
+                self.children,
+                self.waits,
+                self.blocked,
+            );
         });
     }
 }
@@ -280,6 +326,7 @@ impl Drop for TaskPoll<'_> {
             self.task.polled.add(spent);
             self.task.children.add(frame.children);
             self.task.waits.merge(frame.waits);
+            self.task.blocked += frame.blocked;
         }
     }
 }
@@ -299,6 +346,7 @@ impl<'a, F: Future> Running<'a, F> {
                 polled: Spent::default(),
                 children: Spent::default(),
                 waits: Waits::default(),
+                blocked: Duration::ZERO,
             },
         }
     }

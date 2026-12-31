@@ -17,10 +17,13 @@ const THREAD_GET_CONTEXT: u32 = 0x0008;
 const THREAD_QUERY_INFORMATION: u32 = 0x0040;
 const THREAD_LAST_SYSTEM_CALL: i32 = 21;
 const OBJECT_TYPE_INFORMATION: i32 = 2;
+const THREAD_PRIORITY_TIME_CRITICAL: i32 = 15;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    safe fn GetCurrentThread() -> *mut c_void;
     safe fn GetCurrentThreadId() -> u32;
+    safe fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32;
     safe fn OpenThread(access: u32, inherit: i32, id: u32) -> *mut c_void;
     fn GetThreadIOPendingFlag(thread: *mut c_void, pending: *mut i32) -> i32;
 }
@@ -41,6 +44,12 @@ unsafe extern "system" {
         length: u32,
         returned: *mut u32,
     ) -> i32;
+}
+
+/// Lets the current thread run before others when the CPU is busy. If it fails,
+/// the thread only runs later.
+pub(crate) fn raise_priority() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
 }
 
 /// The system call a waiting thread is in.

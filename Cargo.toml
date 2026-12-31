@@ -46,6 +46,10 @@ required-features = ["enabled"]
 name = "tokio"
 required-features = ["enabled"]
 
+[[test]]
+name = "busy"
+required-features = ["enabled"]
+
 [dependencies]
 takoz-macros = { version = "0.1.0", path = "macros" }
 

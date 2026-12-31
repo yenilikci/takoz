@@ -35,7 +35,7 @@ sum_squares          1     15.3ms     15.3ms     15.3ms   99%    1%  CPU-bound
 
 - **total** is the elapsed time and **max** the longest call. **self** leaves out what was measured inside the scope, and the columns after it are about self.
 - **CPU-bound** (80% CPU or more): make the code do less work. A profiler such as [samply](https://github.com/mstange/samply) shows where.
-- **waiting** (20% CPU or less): look at what it waits for. A CPU flame graph hardly shows this time.
+- **waiting** (20% CPU or less): look at what it waits for. A flame graph of CPU samples leaves this time out.
 - **mixed**: in between. Split it into smaller scopes.
 - **nested**: nearly all of the time is in scopes inside this one. Look at those.
 
@@ -49,7 +49,17 @@ On Windows takoz also finds out what a scope waited for the longest, without cha
 | async | a future that was not ready, on every platform |
 | other | anything else, such as the end of another program |
 
-An async function that shows sleep, I/O or other thread instead of async blocks its runtime: it waits inside a poll, and no other task can use that thread.
+### Code that blocks an async runtime
+
+`std::thread::sleep`, blocking I/O or a contended `std::sync::Mutex` inside an async function stops every other task on that thread. The report points at the code that does it:
+
+```text
+blocks         1    100.6ms    100.6ms    100.6ms    0%  100%  waiting: sleep, blocks the runtime for 100.6ms
+```
+
+It counts waits of 10 ms or more in one poll of a measured future, also in plain functions that the future calls. Code in `tokio::task::spawn_blocking` is fine and is not reported.
+
+### JSON and turning it off
 
 `takoz::report().to_json()` gives the same numbers to scripts.
 
@@ -60,13 +70,14 @@ To leave the calls in your code but measure nothing, depend on takoz with `defau
 - On Linux and macOS it says that a scope waits, not what for. Put a scope around each suspect to find out.
 - The reason comes from a look every 5 ms, so it can be missing for a scope that waited only a few milliseconds in all. It relies on Windows calls that Microsoft does not document in full; if one stops working, the reason is missing and the rest still works.
 - Waiting also covers a thread that is ready to run on a machine that is too busy.
+- Outside Windows, code can be reported as blocking the runtime when the machine was only too busy to run the thread.
 - Do not hold a `scope` across an `.await`; use `#[measure]` or `future` there.
 - A scope, and each poll of a measured future, costs between 0.4 and 4 µs on the Windows machine it was measured on. Do not put one in a tight inner loop.
 - It runs on Windows and Unix. On other targets, such as WebAssembly, it compiles only with `default-features = false`.
 
 ## Alternatives
 
-[hotpath](https://github.com/pawurb/hotpath-rs) does much more: memory, locks, channels, SQL, HTTP, a live dashboard and CI comparisons. It also separates CPU work from waiting, by sampling with samply. Choose it when you want a full profiling toolkit. Takoz is for a quick answer: it reads the CPU clock of the thread around each scope, needs no other program, and puts the verdict in one table. On Windows it names the reason for a wait without wrapping your locks and streams.
+[hotpath](https://github.com/pawurb/hotpath-rs) does much more: memory, locks, channels, SQL, HTTP, a live dashboard and CI comparisons. It also separates CPU work from waiting, by sampling with samply. Choose it when you want a full profiling toolkit. [samply](https://github.com/mstange/samply) needs no changes to your code and, on Windows and macOS, also records the stacks of waiting threads. Choose it to find slow code you do not suspect yet. Takoz is for a quick answer: it reads the CPU clock of the thread around each scope, needs no other program, and puts the verdict in one table. On Windows it names the reason for a wait without wrapping your locks and streams.
 
 ## Development
 
