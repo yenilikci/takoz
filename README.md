@@ -6,6 +6,8 @@
 
 Finds out why Rust code is slow: whether each scope burns CPU or waits. A timer says a function took two seconds; takoz says whether to optimise the code or look for what it waits on.
 
+[See it on its page](https://yenilikci.github.io/takoz/): pull the wedge, and the wheel rolls.
+
 ## Install
 
 ```sh

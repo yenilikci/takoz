@@ -9,6 +9,7 @@ rust-version = "1.85"
 description = "Finds out why Rust code is slow: whether each scope burns CPU or waits"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/yenilikci/takoz"
+homepage = "https://yenilikci.github.io/takoz/"
 readme = "README.md"
 # Up to 5 each; categories must be crates.io slugs: https://crates.io/category_slugs
 keywords = ["profiling", "performance", "bottleneck", "timing", "cpu"]

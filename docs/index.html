@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>takoz: is your Rust code working or waiting?</title>
+  <meta name="description" content="takoz finds out why Rust code is slow. It tells whether each function burns CPU or waits, and names what it waits for.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="canonical" href="https://yenilikci.github.io/takoz/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="takoz: working or waiting?">
+  <meta property="og:description" content="Finds out why Rust code is slow, and names what it waits for.">
+  <meta property="og:image" content="https://yenilikci.github.io/takoz/card.jpg">
+  <meta property="og:url" content="https://yenilikci.github.io/takoz/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/takoz.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/mona-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="page.js"></script>
+</head>
+<body>
+  <svg class="defs" width="0" height="0" aria-hidden="true">
+    <symbol id="wheel" viewBox="-100 -100 200 200">
+      <circle r="94" class="f-ink"/>
+      <circle r="96" fill="none" class="s-ink" stroke-width="8" stroke-dasharray="11 5.755"/>
+      <circle r="85" fill="none" class="s-line" stroke-width="1.5"/>
+      <path id="sidewall" fill="none" d="M0 66a66 66 0 1 1 .01 0"/>
+      <text class="brand-on-tyre"><textPath href="#sidewall" textLength="404">takoz&nbsp;working&nbsp;takoz&nbsp;waiting&nbsp;</textPath></text>
+      <circle r="58" class="f-light"/>
+      <circle r="58" fill="none" class="s-main" stroke-width="3"/>
+      <g class="f-ink">
+        <path d="M-10-51h20l-10 27z"/><path d="M-10-51h20l-10 27z" transform="rotate(45)"/>
+        <path d="M-10-51h20l-10 27z" transform="rotate(90)"/><path d="M-10-51h20l-10 27z" transform="rotate(135)"/>
+        <path d="M-10-51h20l-10 27z" transform="rotate(180)"/><path d="M-10-51h20l-10 27z" transform="rotate(225)"/>
+        <path d="M-10-51h20l-10 27z" transform="rotate(270)"/><path d="M-10-51h20l-10 27z" transform="rotate(315)"/>
+      </g>
+      <circle r="17" class="f-wedge"/>
+      <circle r="6" class="f-ink"/>
+    </symbol>
+  </svg>
+
+  <header class="hero" id="top">
+    <nav aria-label="Project">
+      <a class="name" href="#top">takoz</a>
+      <ul>
+        <li><a href="https://docs.rs/takoz">Docs</a></li>
+        <li><a href="https://crates.io/crates/takoz">crates.io</a></li>
+        <li><a href="https://github.com/yenilikci/takoz">GitHub</a></li>
+      </ul>
+    </nav>
+
+    <h1 id="title"><span>Working</span> <span>or waiting?</span></h1>
+
+    <div class="stage" aria-hidden="true">
+      <div class="hill">
+        <div class="ground"><div class="marks" id="marks"></div></div>
+        <svg class="wheel" id="hero-wheel"><use href="#wheel"/></svg>
+        <div class="chock" id="chock">
+          <span class="rope"></span>
+          <svg viewBox="0 0 160 120">
+            <path class="f-wedge" d="M0 120 152 0h8v120z"/>
+            <path class="f-wedge-light" d="M0 120 152 0h8L14 120z"/>
+            <path class="f-wedge-dark" d="M14 112h146v8H4z"/>
+            <circle cx="140" cy="34" r="7" class="f-ink"/>
+            <text x="150" y="102" id="chock-name">I/O</text>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="below">
+      <div class="intro">
+        <p class="lead">takoz finds out why Rust code is slow. It tells you whether a function burns CPU or waits, and names what it waits for.</p>
+        <div class="command"><code>cargo add takoz</code><button type="button" data-copy="cargo add takoz" hidden>Copy</button></div>
+        <p class="aside">It is named after the wedge that keeps a wheel from rolling.</p>
+      </div>
+      <div class="try" id="try" hidden>
+        <button type="button" id="pull" class="big">Pull the wedge</button>
+        <table class="report live">
+          <thead><tr><th>scope</th><th>total</th><th>cpu</th><th>wait</th><th>verdict</th></tr></thead>
+          <tbody><tr><td>wheel</td><td id="live-total">0.0s</td><td id="live-cpu">0%</td><td id="live-wait">100%</td><td id="live-verdict">waiting: I/O</td></tr></tbody>
+        </table>
+        <p class="aside">The clock always runs. CPU time only counts while the wheel turns.</p>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="twins pale">
+      <h2>A timer can’t tell them apart</h2>
+      <div class="pair">
+        <figure class="works">
+          <div class="flat"><svg class="wheel"><use href="#wheel"/></svg></div>
+          <figcaption>
+            <p class="clock"><span data-clock>2.0s</span></p>
+            <h3>CPU-bound</h3>
+            <p>Make the code do less work. A profiler such as <a href="https://github.com/mstange/samply">samply</a> shows where.</p>
+          </figcaption>
+        </figure>
+        <figure class="waits">
+          <div class="flat"><svg class="wheel"><use href="#wheel"/></svg>
+            <svg class="still" viewBox="0 0 160 120"><path class="f-wedge" d="M0 120 152 0h8v120z"/><path class="f-wedge-light" d="M0 120 152 0h8L14 120z"/><path class="f-wedge-dark" d="M14 112h146v8H4z"/></svg>
+          </div>
+          <figcaption>
+            <p class="clock"><span data-clock>2.0s</span></p>
+            <h3>Waiting</h3>
+            <p>Faster code won’t help. Look at what it waits for. A flame graph of CPU samples leaves this time out.</p>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="table-part ink" id="report">
+      <div class="head">
+        <h2>Mark&nbsp;it, run&nbsp;it, read&nbsp;it</h2>
+        <p>One line for each function you suspect, and one line for the report. It works with threads and with any async runtime.</p>
+      </div>
+      <div class="bench">
+        <pre class="code" tabindex="0"><code><mark>#[takoz::measure("thumbnail")]</mark>
+fn thumbnail(url: &amp;str, album: &amp;Mutex&lt;Album&gt;) {
+    let photo = download(url);
+    let small = resize(&amp;photo);
+    save(small, album);
+}
+
+<mark>println!("{}", takoz::report());</mark></code></pre>
+        <div class="result">
+          <div class="scroll" tabindex="0" role="region" aria-label="Report">
+            <table class="report" id="rows">
+              <thead><tr><th>scope</th><th>total</th><th>self</th><th>cpu</th><th>wait</th><th>verdict</th></tr></thead>
+              <tbody>
+                <tr data-cpu="2162" data-wait="138"><td><button type="button" aria-pressed="true">resize</button></td><td>2.3s</td><td>2.3s</td><td>94%</td><td>6%</td><td>CPU-bound</td></tr>
+                <tr data-cpu="66" data-wait="1034"><td><button type="button" aria-pressed="false">download</button></td><td>1.1s</td><td>1.1s</td><td>6%</td><td>94%</td><td>waiting: I/O</td></tr>
+                <tr data-cpu="70" data-wait="341"><td><button type="button" aria-pressed="false">save</button></td><td>411.4ms</td><td>411.4ms</td><td>17%</td><td>83%</td><td>waiting: other thread</td></tr>
+                <tr data-cpu="0" data-wait="0"><td><button type="button" aria-pressed="false">thumbnail</button></td><td>3.8s</td><td>3.6ms</td><td>-</td><td>-</td><td>nested</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="reading" id="reading" aria-live="polite"><strong>resize</strong> works nearly all of the time. Give it less to do: this is the one place where faster code helps.</p>
+          <p class="aside">From a real run on Windows, with four threads and all four functions marked. Some columns are left out. Pick a row to read it.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="reasons main">
+      <div class="head">
+        <h2>It names the wedge</h2>
+        <p>On Windows and Linux, takoz looks at your waiting threads every 5 ms and sees what holds them. You don’t wrap your locks or your streams.</p>
+      </div>
+      <ul class="saw">
+        <li><h3>Sleep</h3><p>timers</p></li>
+        <li><h3>I/O</h3><p>files, sockets, pipes</p></li>
+        <li><h3>Other thread</h3><p>locks, channels, joins</p></li>
+        <li><h3>Async</h3><p>a future that was not ready</p></li>
+        <li><h3>Other</h3><p>anything else, such as another program</p></li>
+      </ul>
+    </section>
+
+    <section class="convoy wedge">
+      <div class="head">
+        <h2>One stuck task holds them all</h2>
+        <p>Async tasks share a thread. When one of them blocks it, every task behind it stops too. takoz points at the code that does it.</p>
+      </div>
+      <div class="lane" id="lane" role="img" aria-label="Six wheels share one road. When one of them sleeps on the road, all of them stop."></div>
+      <div class="choice">
+        <div class="switch" id="switch" role="group" aria-label="How the task sleeps" hidden>
+          <button type="button" aria-pressed="true" data-mode="blocks">std::thread::sleep</button>
+          <button type="button" aria-pressed="false" data-mode="yields">tokio::time::sleep</button>
+        </div>
+        <p class="line" id="line" aria-live="polite"><code>waiting: sleep, blocks the runtime for 100.6ms</code></p>
+      </div>
+    </section>
+
+    <section class="type pale">
+      <div class="head">
+        <h2>Letters by the wedge</h2>
+        <p>The typeface of this page was made for takoz. Every letter is a solid block, and the wedges driven into it make the letter. Type something, and watch them go in.</p>
+      </div>
+      <form id="specimen" hidden>
+        <label for="words">Your text</label>
+        <input id="words" maxlength="14" autocomplete="off" spellcheck="false" value="Wedged in!">
+      </form>
+      <div class="letters" id="letters"><p>Wedged in!</p></div>
+    </section>
+
+    <section class="install ink" id="install">
+      <div>
+        <h2>Pull yours</h2>
+        <div class="command"><code>cargo add takoz</code><button type="button" data-copy="cargo add takoz" hidden>Copy</button></div>
+        <p><a href="https://docs.rs/takoz">Read the docs</a></p>
+      </div>
+      <dl>
+        <div><dt>Where it runs</dt><dd>It is tested on Windows and on Linux (x86-64). It compiles for macOS and for Linux on Arm64, but nobody has run it there yet. On macOS it says that a function waits, not what for.</dd></div>
+        <div><dt>What it costs</dt><dd>About 0.5 µs for each measured call. Turn off the default features, and the marks stay in your code but measure nothing.</dd></div>
+        <div><dt>When to use something else</dt><dd><a href="https://github.com/pawurb/hotpath-rs">hotpath</a> is a full profiling toolkit. <a href="https://github.com/mstange/samply">samply</a> finds slow code you don’t suspect yet.</dd></div>
+      </dl>
+    </section>
+  </main>
+
+  <footer class="ink">
+    <p>takoz is open source, under MIT or Apache-2.0. <a href="https://github.com/yenilikci/takoz">See it on GitHub</a></p>
+  </footer>
+</body>
+</html>

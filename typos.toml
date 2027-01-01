@@ -1,2 +1,7 @@
 [files]
 extend-exclude = ["CHANGELOG.md", "LICENSE-*"]
+
+[default.extend-words]
+# A table in font files, and a pair of letters in docs/letters.js.
+loca = "loca"
+ot = "ot"
