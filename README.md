@@ -61,7 +61,7 @@ It counts waits of 10 ms or more in one poll of a measured future, also in plain
 
 ### JSON and turning it off
 
-`takoz::report().to_json()` gives the same numbers to scripts.
+`takoz::report().to_json()` gives the same numbers to scripts. `takoz::reset()` forgets what was measured so far, such as the start of the program.
 
 To leave the calls in your code but measure nothing, depend on takoz with `default-features = false` and turn on its `enabled` feature when you profile.
 
@@ -72,7 +72,7 @@ To leave the calls in your code but measure nothing, depend on takoz with `defau
 - Waiting also covers a thread that is ready to run on a machine that is too busy.
 - On macOS, code can be reported as blocking the runtime when the machine was only too busy to run the thread.
 - Do not hold a `scope` across an `.await`; use `#[measure]` or `future` there.
-- A scope, and each poll of a measured future, costs about 0.5 µs, and on a busy machine it was up to 4 µs. Do not put one in a tight inner loop.
+- A scope, and each poll of a measured future, costs about 0.5 µs, and on a busy machine it was up to 4 µs. The reported times leave out most of this cost, but the program does get slower: a million scopes take half a second.
 - It runs on Windows and Unix. On other targets, such as WebAssembly, it compiles only with `default-features = false`.
 
 ## Alternatives

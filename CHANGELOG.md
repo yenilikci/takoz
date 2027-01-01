@@ -10,4 +10,5 @@ All notable changes to this project are documented here. The format follows [Kee
 - `report` sums the scopes by name and says for each one whether it is CPU-bound, waiting, mixed or nested. It prints as a table, and `to_json` returns it as JSON.
 - On Windows and Linux the report names what a scope waits for: sleep, I/O, another thread or something else. Futures have the reason async on every platform.
 - The report points at code that blocks an async runtime for 10 ms or more in one poll.
+- `reset` forgets what was measured so far.
 - `default-features = false` turns all measuring off.

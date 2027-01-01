@@ -34,44 +34,40 @@ struct ThreadState {
     next_id: u64,
     stats: Arc<Mutex<Stats>>,
     probe: Probe,
+    /// Both clocks when the code last went on after measuring.
+    resumed: (Instant, Duration),
 }
 
 /// A scope that is open, or a future that is being polled.
 struct Frame {
     id: u64,
     name: &'static str,
-    wall: Instant,
-    cpu: Duration,
+    /// Time in this frame itself, without the frames inside it.
+    own: Spent,
+    /// Time in the frames inside this one.
+    inner: Spent,
+    /// Time between the polls of the futures that ended inside this frame.
+    inner_suspended: Duration,
     waits: Waits,
-    children: Spent,
     /// Whether this is one poll of a future.
     poll: bool,
-    /// Time off the CPU in the frames that were inside this one.
-    inner_idle: Duration,
-    /// Time this frame itself blocked the async runtime.
-    blocked: Duration,
 }
 
 #[derive(Clone, Copy, Default)]
 struct Spent {
     wall: Duration,
     cpu: Duration,
-    /// Time between the polls of a future.
-    suspended: Duration,
 }
 
 impl Spent {
     fn add(&mut self, other: Self) {
         self.wall += other.wall;
         self.cpu += other.cpu;
-        self.suspended += other.suspended;
     }
 }
 
 impl ThreadState {
     fn new() -> Self {
-        // The first call may calibrate the clock; keep that out of the scope.
-        clock::thread_cpu_time();
         let stats = Arc::default();
         lock(&REGISTRY)
             .get_or_insert_default()
@@ -82,27 +78,46 @@ impl ThreadState {
             next_id: 0,
             stats,
             probe: Probe::new(),
+            resumed: (Instant::now(), Duration::ZERO),
         }
     }
 
+    /// Gives the time since the last `resume` to the innermost frame. What
+    /// happens until the next `resume` is the cost of measuring and counts
+    /// nowhere. Returns when the pause began.
+    fn pause(&mut self) -> Instant {
+        let now = Instant::now();
+        let cpu = clock::thread_cpu_time();
+        let (resumed, resumed_cpu) = self.resumed;
+        self.resumed.1 = cpu;
+        if let Some(frame) = self.open.last_mut() {
+            let wall = now - resumed;
+            // The CPU time includes some measuring, so it can be the larger one.
+            let cpu = cpu.saturating_sub(resumed_cpu).min(wall);
+            frame.own.add(Spent { wall, cpu });
+        }
+        now
+    }
+
+    /// Ends a pause and returns when.
+    fn resume(&mut self) -> Instant {
+        self.resumed.0 = Instant::now();
+        self.resumed.0
+    }
+
+    /// Opens a frame. Call it in a pause.
     fn open(&mut self, name: &'static str, poll: bool) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        self.open.reserve(1);
         self.collect_waits(true);
-        // The CPU clock is slow to read. Read outside the elapsed time, it does
-        // not make short scopes look as if they wait.
-        let cpu = clock::thread_cpu_time();
         self.open.push(Frame {
             id,
             name,
-            wall: Instant::now(),
-            cpu,
+            own: Spent::default(),
+            inner: Spent::default(),
+            inner_suspended: Duration::ZERO,
             waits: Waits::default(),
-            children: Spent::default(),
             poll,
-            inner_idle: Duration::ZERO,
-            blocked: Duration::ZERO,
         });
         id
     }
@@ -116,58 +131,50 @@ impl ThreadState {
         }
     }
 
-    /// Closes a frame. Returns its index, what it spent and what its children did.
-    fn close(&mut self, id: u64) -> Option<(usize, Frame, Spent)> {
-        let wall = Instant::now();
-        let cpu = clock::thread_cpu_time();
+    /// Closes a frame. Returns it, its whole elapsed time and for how long it
+    /// blocked the async runtime. Call it in a pause.
+    fn close(&mut self, id: u64) -> Option<(Frame, Duration, Duration)> {
         // By id, not by popping: guards can be dropped in any order.
         let index = self.open.iter().rposition(|frame| frame.id == id)?;
         self.collect_waits(self.open.len() > 1);
-        let mut frame = self.open.remove(index);
-        let wall = wall - frame.wall;
-        let spent = Spent {
-            wall,
-            cpu: cpu.saturating_sub(frame.cpu).min(wall),
-            suspended: Duration::ZERO,
-        };
-        let idle = spent.wall.saturating_sub(spent.cpu);
-        let outer = &mut self.open[..index];
-        let in_poll = frame.poll || outer.iter().any(|outer| outer.poll);
+        let frame = self.open.remove(index);
+        let (outer, still_open) = self.open.split_at_mut(index);
+        let mut spent = frame.own;
+        spent.add(frame.inner);
         if let Some(parent) = outer.last_mut() {
-            parent.inner_idle += idle;
+            parent.inner.add(spent);
         }
-        let own_idle = idle.saturating_sub(frame.inner_idle);
-        if in_poll && own_idle >= BLOCKED && self.probe.may_have_waited(&frame.waits) {
-            frame.blocked = own_idle;
-        }
-        Some((index, frame, spent))
+        let overlap: Duration = still_open
+            .iter()
+            .map(|inner| inner.own.wall + inner.inner.wall)
+            .sum();
+        let in_poll = frame.poll || outer.iter().any(|outer| outer.poll);
+        let idle = frame.own.wall.saturating_sub(frame.own.cpu);
+        let blocked = if in_poll && idle >= BLOCKED && self.probe.may_have_waited(&frame.waits) {
+            idle
+        } else {
+            Duration::ZERO
+        };
+        Some((frame, spent.wall + overlap, blocked))
     }
 
-    /// Adds one finished call; `parent` is the index of the frame around it.
+    /// Adds one finished call. `own` is the part of `total` outside other scopes.
     fn record(
         &mut self,
-        parent: Option<usize>,
         name: &'static str,
-        spent: Spent,
-        children: Spent,
+        total: Duration,
+        own: Spent,
         waits: Waits,
         blocked: Duration,
     ) {
-        if let Some(parent) = parent.and_then(|index| self.open.get_mut(index)) {
-            parent.children.add(spent);
-        }
         // A recursive call is already inside the total of the outer one.
         let recursive = self.open.iter().any(|outer| outer.name == name);
         let call = Totals {
             calls: 1,
-            total: if recursive {
-                Duration::ZERO
-            } else {
-                spent.wall
-            },
-            max: spent.wall,
-            self_time: spent.wall.saturating_sub(children.wall),
-            self_cpu: spent.cpu.saturating_sub(children.cpu),
+            total: if recursive { Duration::ZERO } else { total },
+            max: total,
+            self_time: own.wall,
+            self_cpu: own.cpu,
             waits,
             blocked,
         };
@@ -217,7 +224,12 @@ pub(crate) struct ScopeId(Option<u64>);
 
 impl ScopeId {
     pub(crate) fn open(name: &'static str) -> Self {
-        Self(with_thread(|thread| thread.open(name, false)))
+        Self(with_thread(|thread| {
+            thread.pause();
+            let id = thread.open(name, false);
+            thread.resume();
+            id
+        }))
     }
 }
 
@@ -225,17 +237,16 @@ impl Drop for ScopeId {
     fn drop(&mut self) {
         let Some(id) = self.0 else { return };
         with_thread(|thread| {
-            if let Some((index, frame, spent)) = thread.close(id) {
-                let parent = index.checked_sub(1);
-                thread.record(
-                    parent,
-                    frame.name,
-                    spent,
-                    frame.children,
-                    frame.waits,
-                    frame.blocked,
-                );
+            thread.pause();
+            if let Some((frame, total, blocked)) = thread.close(id) {
+                let own = Spent {
+                    // While a future inside was suspended, this thread waited for it.
+                    wall: frame.own.wall.saturating_sub(frame.inner_suspended),
+                    cpu: frame.own.cpu,
+                };
+                thread.record(frame.name, total, own, frame.waits, blocked);
             }
+            thread.resume();
         });
     }
 }
@@ -251,44 +262,59 @@ pub(crate) fn snapshot() -> Stats {
     all
 }
 
+pub(crate) fn reset() {
+    if let Some(registry) = lock(&REGISTRY).as_mut() {
+        registry.finished.clear();
+        for stats in &registry.live {
+            lock(stats).clear();
+        }
+    }
+}
+
 /// What a future has used so far. It may be polled on several threads, so this
 /// travels with the future. Dropping it records the call.
 struct Task {
     name: &'static str,
-    start: Instant,
-    polled: Spent,
-    children: Spent,
+    /// When the last poll ended, or when the future started.
+    since: Instant,
+    /// Elapsed time in the polls.
+    polled: Duration,
+    /// Elapsed time between the polls.
+    suspended: Duration,
+    own: Spent,
+    inner_suspended: Duration,
     waits: Waits,
     blocked: Duration,
 }
 
 impl Task {
     fn poll(&mut self) -> TaskPoll<'_> {
-        let id = with_thread(|thread| thread.open(self.name, true));
+        let id = with_thread(|thread| {
+            self.suspended += thread.pause().saturating_duration_since(self.since);
+            let id = thread.open(self.name, true);
+            thread.resume();
+            id
+        });
         TaskPoll { task: self, id }
     }
 }
 
 impl Drop for Task {
     fn drop(&mut self) {
-        let wall = self.start.elapsed();
-        let spent = Spent {
-            wall,
-            cpu: self.polled.cpu,
-            suspended: wall.saturating_sub(self.polled.wall),
+        let own_suspended = self.suspended.saturating_sub(self.inner_suspended);
+        self.waits.add(WaitReason::Async, own_suspended);
+        let own = Spent {
+            wall: (self.own.wall + self.suspended).saturating_sub(self.inner_suspended),
+            cpu: self.own.cpu,
         };
-        let suspended = spent.suspended.saturating_sub(self.children.suspended);
-        self.waits.add(WaitReason::Async, suspended);
         with_thread(|thread| {
-            let parent = thread.open.len().checked_sub(1);
-            thread.record(
-                parent,
-                self.name,
-                spent,
-                self.children,
-                self.waits,
-                self.blocked,
-            );
+            thread.pause();
+            if let Some(frame) = thread.open.last_mut() {
+                frame.inner_suspended += self.suspended;
+            }
+            let total = self.polled + self.suspended;
+            thread.record(self.name, total, own, self.waits, self.blocked);
+            thread.resume();
         });
     }
 }
@@ -302,12 +328,17 @@ struct TaskPoll<'a> {
 impl Drop for TaskPoll<'_> {
     fn drop(&mut self) {
         let Some(id) = self.id else { return };
-        if let Some((_, frame, spent)) = with_thread(|thread| thread.close(id)).flatten() {
-            self.task.polled.add(spent);
-            self.task.children.add(frame.children);
-            self.task.waits.merge(frame.waits);
-            self.task.blocked += frame.blocked;
-        }
+        with_thread(|thread| {
+            thread.pause();
+            if let Some((frame, polled, blocked)) = thread.close(id) {
+                self.task.polled += polled;
+                self.task.own.add(frame.own);
+                self.task.inner_suspended += frame.inner_suspended;
+                self.task.waits.merge(frame.waits);
+                self.task.blocked += blocked;
+            }
+            self.task.since = thread.resume();
+        });
     }
 }
 
@@ -322,9 +353,11 @@ impl<'a, F: Future> Running<'a, F> {
             future,
             task: Task {
                 name,
-                start: Instant::now(),
-                polled: Spent::default(),
-                children: Spent::default(),
+                since: Instant::now(),
+                polled: Duration::ZERO,
+                suspended: Duration::ZERO,
+                own: Spent::default(),
+                inner_suspended: Duration::ZERO,
                 waits: Waits::default(),
                 blocked: Duration::ZERO,
             },

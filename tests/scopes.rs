@@ -102,10 +102,16 @@ fn adds_up_running_and_finished_threads() {
 fn guards_can_be_dropped_in_any_order() {
     let first = scope("first");
     let second = scope("second");
+    thread::sleep(WORK);
     drop(first);
+    thread::sleep(WORK);
     drop(second);
     assert_eq!(stats("first").calls(), 1);
     assert_eq!(stats("second").calls(), 1);
+    // The first sleep is inside both, but it is the own time of only one.
+    assert!(stats("first").total() >= WORK);
+    assert!(stats("first").self_time() < WORK);
+    assert!(stats("second").self_time() >= WORK * 2);
 }
 
 #[test]

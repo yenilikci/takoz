@@ -35,6 +35,11 @@
 //! there to see it. Futures that run side by side inside a scope can together
 //! take longer than the scope. Its own time is then zero.
 //!
+//! # Accuracy
+//!
+//! Measuring slows the program down, but the reported times leave out most of the
+//! cost: about 0.1 µs remains in the scope around each one that ends.
+//!
 //! # Turning it off
 //!
 //! With `default-features = false` nothing is measured: scopes and futures cost
@@ -135,4 +140,12 @@ pub fn report() -> Report {
     #[cfg(not(feature = "enabled"))]
     let stats = report::Stats::new();
     Report::new(stats)
+}
+
+/// Forgets what was measured so far, for example the time a program took to start.
+///
+/// Scopes that are still open are not affected: they count in full when they end.
+pub fn reset() {
+    #[cfg(feature = "enabled")]
+    engine::reset();
 }

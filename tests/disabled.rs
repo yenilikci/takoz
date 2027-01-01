@@ -13,5 +13,6 @@ fn measures_nothing() {
     let answer = std::pin::pin!(answer()).poll(&mut cx);
     assert_eq!(answer, std::task::Poll::Ready(42));
     assert_eq!(size_of::<takoz::Scope>(), 0);
+    takoz::reset();
     assert!(takoz::report().scopes().is_empty());
 }
