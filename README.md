@@ -30,14 +30,14 @@ println!("{}", takoz::report());
 The report puts the slowest scope first. This is `cargo run --release --example demo`:
 
 ```text
-scope            calls      total        max       self   cpu  wait  verdict
-fetch_user           5    152.3ms     30.7ms    152.3ms    0%  100%  waiting: sleep
-save: lock           4     62.6ms     31.3ms     62.6ms    0%  100%  waiting: other thread
-save                 4    104.4ms     42.0ms     41.8ms    0%  100%  waiting: sleep
-sum_squares          1     15.3ms     15.3ms     15.3ms   99%    1%  CPU-bound
+scope            calls      total        p95        max       self   cpu  wait  verdict
+fetch_user           5    152.3ms     30.6ms     30.6ms    152.3ms    0%  100%  waiting: sleep
+save: lock           4     61.9ms     30.8ms     30.8ms     61.9ms    0%  100%  waiting: other thread
+save                 4    103.6ms     41.4ms     41.4ms     41.7ms    0%  100%  waiting: sleep
+sum_squares          1     19.7ms     19.7ms     19.7ms     19.7ms   96%    4%  CPU-bound
 ```
 
-- **total** is the elapsed time and **max** the longest call. **self** leaves out what was measured inside the scope, and the columns after it are about self.
+- **total** is the elapsed time, **p95** what 95% of the calls stayed within and **max** the longest call. A max far above p95 means that slow calls are rare. With fewer than 20 calls the two are the same. **self** leaves out what was measured inside the scope, and the columns after it are about self.
 - **CPU-bound** (80% CPU or more): make the code do less work. A profiler such as [samply](https://github.com/mstange/samply) shows where.
 - **waiting** (20% CPU or less): look at what it waits for. A flame graph of CPU samples leaves this time out.
 - **mixed**: in between. Split it into smaller scopes.
@@ -58,7 +58,7 @@ On Windows and Linux takoz also finds out what a scope waited for the longest, w
 `std::thread::sleep`, blocking I/O or a contended `std::sync::Mutex` inside an async function stops every other task on that thread. The report points at the code that does it:
 
 ```text
-blocks         1    100.6ms    100.6ms    100.6ms    0%  100%  waiting: sleep, blocks the runtime for 100.6ms
+blocks         1    100.6ms    100.6ms    100.6ms    100.6ms    0%  100%  waiting: sleep, blocks the runtime for 100.6ms
 ```
 
 It counts waits of 10 ms or more in one poll of a measured future, also in plain functions that the future calls. Code in `tokio::task::spawn_blocking` is fine and is not reported.

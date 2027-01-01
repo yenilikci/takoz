@@ -42,10 +42,3 @@ One-time setup. Delete the checklists below once they are done.
 3. Commit, merge to `main`, then tag that commit: `git tag v0.2.0 && git push origin v0.2.0`.
 4. Create the GitHub release: `gh release create v0.2.0 --generate-notes`.
 5. Run `cargo publish --workspace`. A version on crates.io cannot be replaced or deleted. Keep the version of `takoz-macros` in `Cargo.toml` equal to the one in `macros/Cargo.toml`.
-
-### Before the repository goes public
-
-- [ ] In Settings, turn on secret scanning, push protection, private vulnerability reporting and Dependabot alerts. SECURITY.md and the issue forms link to the private reporting form.
-- [ ] Protect `main`: require pull requests.
-- [ ] Scan the history for secrets with [gitleaks](https://github.com/gitleaks/gitleaks) (`gitleaks git`) and check it for personal data.
-- [ ] Check that commits use your GitHub `noreply` address: `git log --format='%ae%n%ce' | sort -u`.

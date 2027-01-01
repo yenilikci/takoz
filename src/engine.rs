@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use crate::clock;
-use crate::report::{Stats, Totals, WaitReason, Waits};
+use crate::report::{Spread, Stats, Totals, WaitReason, Waits};
 use crate::sampler::Probe;
 
 /// A poll that waits this long keeps other tasks from running. Shorter waits
@@ -173,12 +173,16 @@ impl ThreadState {
             calls: 1,
             total: if recursive { Duration::ZERO } else { total },
             max: total,
+            spread: Spread::default(),
             self_time: own.wall,
             self_cpu: own.cpu,
             waits,
             blocked,
         };
-        add(lock(&self.stats).entry(name).or_default(), call);
+        let mut stats = lock(&self.stats);
+        let totals = stats.entry(name).or_default();
+        totals.spread.add(total);
+        add(totals, &call);
     }
 }
 
@@ -193,10 +197,11 @@ impl Drop for ThreadState {
     }
 }
 
-fn add(into: &mut Totals, from: Totals) {
+fn add(into: &mut Totals, from: &Totals) {
     into.calls += from.calls;
     into.total += from.total;
     into.max = into.max.max(from.max);
+    into.spread.merge(&from.spread);
     into.self_time += from.self_time;
     into.self_cpu += from.self_cpu;
     into.waits.merge(from.waits);
@@ -205,7 +210,7 @@ fn add(into: &mut Totals, from: Totals) {
 
 fn merge(into: &mut Stats, from: &Stats) {
     for (name, totals) in from {
-        add(into.entry(name).or_default(), *totals);
+        add(into.entry(name).or_default(), totals);
     }
 }
 

@@ -124,3 +124,20 @@ fn a_panic_still_ends_the_scope() {
     assert!(result.is_err());
     assert_eq!(stats("panics").calls(), 1);
 }
+
+#[test]
+fn p95_leaves_out_a_rare_slow_call() {
+    thread::scope(|threads| {
+        threads.spawn(|| {
+            for _ in 0..99 {
+                drop(scope("rarely slow"));
+            }
+        });
+        threads.spawn(|| {
+            let _scope = scope("rarely slow");
+            thread::sleep(WORK);
+        });
+    });
+    let stats = stats("rarely slow");
+    assert!(stats.max() >= WORK && stats.p95() < WORK / 2, "{stats:?}");
+}

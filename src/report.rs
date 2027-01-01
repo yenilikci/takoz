@@ -1,14 +1,16 @@
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
+use std::mem::take;
 use std::time::Duration;
 
 pub(crate) type Stats = HashMap<&'static str, Totals>;
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Totals {
     pub(crate) calls: u64,
     pub(crate) total: Duration,
     pub(crate) max: Duration,
+    pub(crate) spread: Spread,
     pub(crate) self_time: Duration,
     pub(crate) self_cpu: Duration,
     pub(crate) waits: Waits,
@@ -41,6 +43,53 @@ impl Waits {
     }
 }
 
+/// How many calls took how long, in buckets at most 1/32 wide. It takes a few
+/// KB however many calls there are.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Spread(Vec<u64>);
+
+#[cfg_attr(
+    not(feature = "enabled"),
+    allow(dead_code, reason = "nothing is measured")
+)]
+impl Spread {
+    pub(crate) fn add(&mut self, time: Duration) {
+        let nanos = u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
+        // Keeps the six highest bits: 32 buckets for each power of two.
+        let shift = nanos.max(1).ilog2().saturating_sub(5) as usize;
+        let bucket = shift * 32 + ((nanos >> shift) & 63) as usize;
+        if self.0.len() <= bucket {
+            self.0.resize(bucket + 1, 0);
+        }
+        self.0[bucket] += 1;
+    }
+
+    pub(crate) fn merge(&mut self, other: &Self) {
+        if self.0.len() < other.0.len() {
+            self.0.resize(other.0.len(), 0);
+        }
+        for (into, from) in self.0.iter_mut().zip(&other.0) {
+            *into += from;
+        }
+    }
+
+    /// The time that at least 95% of the calls stayed within. It is the upper
+    /// end of a bucket, so up to 1/32 too long.
+    fn p95(&self) -> Duration {
+        let calls: u64 = self.0.iter().sum();
+        let mut left = calls - calls / 20;
+        for (bucket, count) in self.0.iter().enumerate() {
+            left = left.saturating_sub(*count);
+            if left == 0 {
+                let shift = (bucket / 32).saturating_sub(1);
+                let start = (bucket - shift * 32) as u64;
+                return Duration::from_nanos((start << shift) | ((1 << shift) - 1));
+            }
+        }
+        Duration::ZERO
+    }
+}
+
 /// What the measured scopes spent their time on, slowest first.
 ///
 /// Print it to get a table.
@@ -53,7 +102,10 @@ impl Report {
     pub(crate) fn new(stats: Stats) -> Self {
         let mut scopes: Vec<_> = stats
             .into_iter()
-            .map(|(name, totals)| ScopeStats { name, totals })
+            .map(|(name, mut totals)| {
+                let p95 = take(&mut totals.spread).p95().min(totals.max);
+                ScopeStats { name, totals, p95 }
+            })
             .collect();
         scopes.sort_by(|a, b| {
             b.self_time()
@@ -70,8 +122,8 @@ impl Report {
 
     /// The report as a JSON array, in the same order. Times are whole nanoseconds.
     ///
-    /// Each object has `name`, `calls`, `total_ns`, `max_ns`, `self_ns`,
-    /// `self_cpu_ns`, `verdict` (`cpu_bound`, `waiting`, `mixed` or
+    /// Each object has `name`, `calls`, `total_ns`, `p95_ns`, `max_ns`,
+    /// `self_ns`, `self_cpu_ns`, `verdict` (`cpu_bound`, `waiting`, `mixed` or
     /// `nested`), `wait_reason` (`sleep`, `io`, `other_thread`, `async`, `other`
     /// or null) and `blocked_ns`.
     pub fn to_json(&self) -> String {
@@ -85,6 +137,7 @@ impl Report {
 pub struct ScopeStats {
     name: &'static str,
     totals: Totals,
+    p95: Duration,
 }
 
 impl ScopeStats {
@@ -102,6 +155,14 @@ impl ScopeStats {
     /// this can be longer than the program ran.
     pub fn total(&self) -> Duration {
         self.totals.total
+    }
+
+    /// The elapsed time that 95% of the calls stayed within, including nested
+    /// scopes. Far below [`max`](Self::max), it says that slow calls are rare.
+    ///
+    /// It can be up to 3% too long. With fewer than 20 calls it is the longest one.
+    pub fn p95(&self) -> Duration {
+        self.p95
     }
 
     /// Elapsed time of the longest call, including nested scopes.
@@ -183,10 +244,11 @@ impl ScopeStats {
             Some(WaitReason::Other) => r#""other""#,
         };
         format!(
-            r#"{{"name":"{}","calls":{},"total_ns":{},"max_ns":{},"self_ns":{},"self_cpu_ns":{},"verdict":"{verdict}","wait_reason":{reason},"blocked_ns":{}}}"#,
+            r#"{{"name":"{}","calls":{},"total_ns":{},"p95_ns":{},"max_ns":{},"self_ns":{},"self_cpu_ns":{},"verdict":"{verdict}","wait_reason":{reason},"blocked_ns":{}}}"#,
             escape(self.name),
             self.calls(),
             self.total().as_nanos(),
+            self.p95().as_nanos(),
             self.max().as_nanos(),
             self.self_time().as_nanos(),
             self.self_cpu().as_nanos(),
@@ -286,8 +348,8 @@ impl fmt::Display for Report {
             .fold("scope".len(), usize::max);
         write!(
             f,
-            "{:width$}  {:>9}  {:>9}  {:>9}  {:>9}  {:>4}  {:>4}  verdict",
-            "scope", "calls", "total", "max", "self", "cpu", "wait"
+            "{:width$}  {:>9}  {:>9}  {:>9}  {:>9}  {:>9}  {:>4}  {:>4}  verdict",
+            "scope", "calls", "total", "p95", "max", "self", "cpu", "wait"
         )?;
         for scope in &self.scopes {
             let verdict = scope.verdict();
@@ -299,10 +361,11 @@ impl fmt::Display for Report {
             };
             write!(
                 f,
-                "\n{:width$}  {:>9}  {:>9.1?}  {:>9.1?}  {:>9.1?}  {cpu:>4}  {wait:>4}  {verdict}",
+                "\n{:width$}  {:>9}  {:>9.1?}  {:>9.1?}  {:>9.1?}  {:>9.1?}  {cpu:>4}  {wait:>4}  {verdict}",
                 scope.name,
                 scope.calls(),
                 scope.total(),
+                scope.p95(),
                 scope.max(),
                 scope.self_time()
             )?;
@@ -325,10 +388,13 @@ mod tests {
     use super::*;
 
     fn stats(name: &'static str, self_ms: u64, cpu_ms: u64) -> (&'static str, Totals) {
+        let mut spread = Spread::default();
+        spread.add(Duration::from_millis(self_ms / 2));
         let totals = Totals {
             calls: 2,
             total: Duration::from_millis(self_ms),
             max: Duration::from_millis(self_ms / 2),
+            spread,
             self_time: Duration::from_millis(self_ms),
             self_cpu: Duration::from_millis(cpu_ms),
             waits: Waits::default(),
@@ -365,10 +431,46 @@ mod tests {
         load.1.blocked = Duration::from_millis(150);
         let report = Report::new(Stats::from([parse, load]));
         let expected = "\
-scope          calls      total        max       self   cpu  wait  verdict
-load_user          2       2.2s       1.1s       2.2s    4%   96%  waiting: I/O, blocks the runtime for 150.0ms
-parse              2    840.0ms    420.0ms    840.0ms   98%    2%  CPU-bound";
+scope          calls      total        p95        max       self   cpu  wait  verdict
+load_user          2       2.2s       1.1s       1.1s       2.2s    4%   96%  waiting: I/O, blocks the runtime for 150.0ms
+parse              2    840.0ms    420.0ms    420.0ms    840.0ms   98%    2%  CPU-bound";
         assert_eq!(report.to_string(), expected);
+    }
+
+    #[test]
+    fn p95_is_close_for_every_length() {
+        let lengths =
+            (0..64).flat_map(|bit| [1 << bit, (1 << bit) + 1, (1 << bit) + (1 << bit) / 2]);
+        for nanos in lengths.chain([0, 31, 63, 64, 999, 1_000_000, u64::MAX]) {
+            let mut spread = Spread::default();
+            spread.add(Duration::from_nanos(nanos));
+            let found = spread.p95().as_nanos();
+            let exact = u128::from(nanos);
+            assert!(
+                (exact..=exact + exact / 32).contains(&found),
+                "{nanos}: {found}"
+            );
+        }
+    }
+
+    #[test]
+    fn p95_leaves_out_the_slowest_calls() {
+        let (fast, slow) = (Duration::from_millis(1), Duration::from_millis(50));
+        for (fast_calls, slow_calls, expected) in
+            [(18, 1, slow), (19, 1, fast), (94, 6, slow), (95, 5, fast)]
+        {
+            // Two threads that are added together.
+            let (mut spread, mut other) = (Spread::default(), Spread::default());
+            (0..fast_calls).for_each(|_| spread.add(fast));
+            (0..slow_calls).for_each(|_| other.add(slow));
+            spread.merge(&other);
+            let found = spread.p95();
+            assert!(
+                found >= expected && found < expected * 2,
+                "{fast_calls} fast, {slow_calls} slow: {found:?}"
+            );
+        }
+        assert_eq!(Spread::default().p95(), Duration::ZERO);
     }
 
     #[test]
@@ -391,7 +493,7 @@ parse              2    840.0ms    420.0ms    840.0ms   98%    2%  CPU-bound";
     fn json_escapes_names() {
         let report = Report::new(Stats::from([stats("a\"b\\c\n", 4, 0)]));
         let expected = concat!(
-            r#"[{"name":"a\"b\\c\u000a","calls":2,"total_ns":4000000,"max_ns":2000000,"#,
+            r#"[{"name":"a\"b\\c\u000a","calls":2,"total_ns":4000000,"p95_ns":2000000,"max_ns":2000000,"#,
             r#""self_ns":4000000,"self_cpu_ns":0,"verdict":"waiting","wait_reason":null,"blocked_ns":0}]"#
         );
         assert_eq!(report.to_json(), expected);
