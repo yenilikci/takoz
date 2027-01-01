@@ -41,7 +41,7 @@ One-time setup. Delete the checklists below once they are done.
 2. In `CHANGELOG.md`, move the `Unreleased` entries under a heading for the new version.
 3. Commit, merge to `main`, then tag that commit: `git tag v0.2.0 && git push origin v0.2.0`.
 4. Create the GitHub release: `gh release create v0.2.0 --generate-notes`.
-5. For crates.io, remove `publish = false` from both `Cargo.toml` files once, then run `cargo publish --workspace`. Keep the version of `takoz-macros` in `Cargo.toml` equal to the one in `macros/Cargo.toml`.
+5. Run `cargo publish --workspace`. A version on crates.io cannot be replaced or deleted. Keep the version of `takoz-macros` in `Cargo.toml` equal to the one in `macros/Cargo.toml`.
 
 ### Before the repository goes public
 

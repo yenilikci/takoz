@@ -7,8 +7,6 @@ description = "The #[measure] macro of takoz"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/yenilikci/takoz"
 include = ["src/**", "LICENSE-*"]
-# Remove this line to publish to crates.io.
-publish = false
 
 [lib]
 proc-macro = true

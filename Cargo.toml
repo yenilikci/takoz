@@ -15,8 +15,6 @@ keywords = ["profiling", "performance", "bottleneck", "timing", "cpu"]
 categories = ["development-tools::profiling"]
 # Only these files go into the published crate.
 include = ["src/**", "tests/**", "examples/**", "LICENSE-*", "README.md", "CHANGELOG.md"]
-# Remove this line to publish to crates.io.
-publish = false
 
 [workspace]
 members = ["macros"]

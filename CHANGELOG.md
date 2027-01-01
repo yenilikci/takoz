@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.0] - 2027-01-01
+
 ### Added
 
 - `#[measure]`, `scope` and `future` measure the elapsed time and CPU time of a function, a piece of code and a future, on any thread and async runtime.

@@ -22,9 +22,7 @@ cargo clippy --no-default-features --lib --test disabled --locked
 cargo test --no-default-features --test disabled --locked
 cargo doc --workspace --no-deps --all-features --locked
 # Its own folder: in the shared one, the next `cargo test` runs the old program.
-# The patch finds takoz-macros here: with `publish = false` it is not in the registry.
-cargo package --workspace --locked --allow-dirty --quiet --target-dir target/package-check \
-  --config 'patch.crates-io.takoz-macros.path="macros"'
+cargo package --workspace --locked --allow-dirty --quiet --target-dir target/package-check
 cargo deny check
 typos
 

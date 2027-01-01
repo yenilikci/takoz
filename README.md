@@ -1,5 +1,7 @@
 # takoz
 
+[![crates.io](https://img.shields.io/crates/v/takoz.svg)](https://crates.io/crates/takoz)
+[![Documentation](https://docs.rs/takoz/badge.svg)](https://docs.rs/takoz)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
 Finds out why Rust code is slow: whether each scope burns CPU or waits. A timer says a function took two seconds; takoz says whether to optimise the code or look for what it waits on.
@@ -7,7 +9,7 @@ Finds out why Rust code is slow: whether each scope burns CPU or waits. A timer 
 ## Install
 
 ```sh
-cargo add --git https://github.com/yenilikci/takoz
+cargo add takoz
 ```
 
 ## Usage
@@ -73,7 +75,7 @@ To leave the calls in your code but measure nothing, depend on takoz with `defau
 - On macOS, code can be reported as blocking the runtime when the machine was only too busy to run the thread.
 - Do not hold a `scope` across an `.await`; use `#[measure]` or `future` there.
 - A scope, and each poll of a measured future, costs about 0.5 µs, and on a busy machine it was up to 4 µs. The reported times leave out most of this cost, but the program does get slower: a million scopes take half a second.
-- It runs on Windows and Unix. On other targets, such as WebAssembly, it compiles only with `default-features = false`.
+- It is tested on Windows and on Linux (x86-64). It compiles for macOS and for Linux on Arm64, but nobody has run it there yet. On targets that are neither Windows nor Unix, such as WebAssembly, it compiles only with `default-features = false`.
 
 ## Alternatives
 
