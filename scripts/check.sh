@@ -26,6 +26,16 @@ cargo package --workspace --locked --allow-dirty --quiet --target-dir target/pac
 cargo deny check
 typos
 
+# Keys, and the home folder of whoever runs this, in any file that is not ignored.
+# It prints only the file names, so that a key does not end up in a log.
+name=$(basename "$HOME" | sed 's/[^A-Za-z0-9]/./g')
+found=$(git grep --untracked -IlE \
+  -e '-----BEGIN [A-Z ]*PRIVATE KEY' \
+  -e '(^|[^A-Za-z0-9])(gh[opsur]_|github_pat_|cio)[A-Za-z0-9_]{32}' \
+  -e '(^|[^A-Za-z0-9])AKIA[0-9A-Z]{16}' \
+  -e '(Users|home)[\/]+'"$name"'([^A-Za-z0-9]|$)' || [ $? = 1 ])
+[ -z "$found" ] || { echo "A key or a path with your user name is in:"; echo "$found"; exit 1; }
+
 # The oldest supported Rust, if that toolchain is installed.
 msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
 if rustup toolchain list | grep -q "^$msrv"; then
