@@ -30,6 +30,7 @@ ul { padding: 0; list-style: none; }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: .2rem solid currentColor; outline-offset: .2rem; }
+.command button:focus-visible, #rows .picked button:focus-visible { outline-color: var(--wedge-light); }
 [hidden] { display: none !important; }
 .defs { position: absolute; }
 .f-ink { fill: var(--ink); }
@@ -44,7 +45,7 @@ button { cursor: pointer; }
 .text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* The hill. Everything on the slope sits in .hill, which is turned as a whole. */
-.hero { position: relative; overflow: hidden; background: var(--main); }
+.hero { position: relative; overflow: clip; background: var(--main); }
 nav { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.3rem var(--edge); }
 nav ul { display: flex; gap: clamp(1rem, 2.5vw, 2rem); font-weight: 640; }
 nav a { text-decoration: none; }
@@ -76,10 +77,10 @@ h1 svg, .letters svg { height: var(--cap); overflow: visible; display: block; }
 .command { display: flex; width: fit-content; max-width: 100%; background: var(--ink-soft); color: var(--light); }
 .command code { padding: .8rem 1.1rem; font: 600 1em/1.4 var(--mono); overflow-x: auto; white-space: nowrap; }
 .command button, .big { border: 0; background: var(--main); color: var(--ink); font-weight: 760; padding: .8rem 1.3rem; }
-.command button:hover, .big:hover { background: var(--light); }
+.command button:hover { background: var(--wedge); color: var(--on-wedge); }
 /* A button with one corner cut off, like the letters. */
 .big { padding: .95rem 2.2rem .95rem 1.4rem; font-size: 1.1em; background: var(--wedge); color: var(--on-wedge); clip-path: polygon(0 0, 100% 0, calc(100% - 1.3rem) 100%, 0 100%); }
-.big:focus-visible { outline: 0; background: var(--light); color: var(--ink); }
+.big:is(:hover, :focus-visible) { outline: 0; background: var(--light); color: var(--ink); }
 
 .report { border-collapse: collapse; font: 500 .84em/1.4 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .report th { font-weight: 500; opacity: .62; }
@@ -142,7 +143,7 @@ figcaption { padding-top: 1.4rem; }
 .saw h3 { border-top: .7rem solid var(--ink); padding-top: 1.1rem; margin-bottom: .5rem; }
 .saw p { line-height: 1.35; }
 
-.lane { position: relative; height: clamp(13rem, 24vw, 19rem); margin: 3rem calc(-1 * var(--edge)) 0; overflow: hidden; border-bottom: 1.2rem solid var(--ink); }
+.lane { position: relative; height: clamp(13rem, 24vw, 19rem); margin: 3rem calc(-1 * var(--edge)) 0; overflow: clip; border-bottom: 1.2rem solid var(--ink); }
 .lane .bay { position: absolute; left: 50%; bottom: 50%; width: clamp(7rem, 16vw, 13rem); height: .5rem; background: var(--ink); transform: translateX(-50%); transition: opacity .3s; }
 .lane .wheel, .lane .still { position: absolute; left: 0; bottom: 0; width: var(--size); height: var(--size); will-change: transform; }
 .lane .still { width: calc(var(--size) * .41); height: auto; fill: var(--main); transition: opacity .15s, translate .15s; }
@@ -151,6 +152,7 @@ figcaption { padding-top: 1.4rem; }
 .switch { display: flex; flex-wrap: wrap; background: var(--ink); }
 .switch button { border: 0; background: none; color: var(--light); font: 600 .95em var(--mono); padding: .9rem 1.2rem; }
 .switch [aria-pressed="true"] { background: var(--main); color: var(--ink); }
+.switch [aria-pressed="false"]:hover { background: var(--line); }
 .switch button:focus-visible { outline-offset: -.35rem; }
 .line code { font: 600 .95em/1.4 var(--mono); }
 
