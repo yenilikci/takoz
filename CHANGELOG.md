@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.1] - 2027-01-01
+
 ### Added
 
 - The report has a p95 column: the time that 95% of the calls stayed within. `ScopeStats::p95` returns it, and `to_json` has it as `p95_ns`.
