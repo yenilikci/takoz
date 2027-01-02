@@ -106,6 +106,33 @@ fn a_parent_is_not_charged_for_what_runs_inside_it() {
 }
 
 #[test]
+fn work_beside_a_suspended_future_is_cpu_time() {
+    let start = |name| {
+        let mut inner = Box::pin(future(name, sleep(WORK)));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(inner.as_mut().poll(&mut cx).is_pending());
+        inner
+    };
+    block_on(future("busy future", async {
+        let inner = start("beside a future");
+        spin();
+        drop(inner);
+    }));
+    {
+        let _scope = scope("busy scope");
+        let inner = start("beside a scope");
+        spin();
+        drop(inner);
+    }
+    for name in ["busy future", "busy scope"] {
+        let stats = stats(name);
+        assert!(stats.self_time() >= stats.self_cpu(), "{stats:?}");
+        assert_ne!(stats.verdict(), takoz::Verdict::Nested, "{stats:?}");
+        assert!(stats.cpu_share() > 0.25, "{stats:?}");
+    }
+}
+
+#[test]
 fn cancelled_futures_are_charged_to_their_parent() {
     {
         let _around = scope("around");

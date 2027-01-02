@@ -64,6 +64,15 @@ impl Spent {
         self.wall += other.wall;
         self.cpu += other.cpu;
     }
+
+    /// Leaves out the time that futures inside were suspended. Only waiting can
+    /// be waiting for them: what ran beside them is still its own work.
+    fn without(self, suspended: Duration) -> Self {
+        Self {
+            wall: self.wall.saturating_sub(suspended).max(self.cpu),
+            cpu: self.cpu,
+        }
+    }
 }
 
 impl ThreadState {
@@ -244,11 +253,7 @@ impl Drop for ScopeId {
         with_thread(|thread| {
             thread.pause();
             if let Some((frame, total, blocked)) = thread.close(id) {
-                let own = Spent {
-                    // While a future inside was suspended, this thread waited for it.
-                    wall: frame.own.wall.saturating_sub(frame.inner_suspended),
-                    cpu: frame.own.cpu,
-                };
+                let own = frame.own.without(frame.inner_suspended);
                 thread.record(frame.name, total, own, frame.waits, blocked);
             }
             thread.resume();
@@ -309,9 +314,10 @@ impl Drop for Task {
         let own_suspended = self.suspended.saturating_sub(self.inner_suspended);
         self.waits.add(WaitReason::Async, own_suspended);
         let own = Spent {
-            wall: (self.own.wall + self.suspended).saturating_sub(self.inner_suspended),
+            wall: self.own.wall + self.suspended,
             cpu: self.own.cpu,
         };
+        let own = own.without(self.inner_suspended);
         with_thread(|thread| {
             thread.pause();
             if let Some(frame) = thread.open.last_mut() {
