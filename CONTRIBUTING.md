@@ -24,6 +24,7 @@ Thanks for your interest in takoz.
 
 ## Code rules
 
+- Tests must reach 90% of the lines. The checks measure it with `scripts/coverage.sh`, which lists the lines that no test reaches.
 - No `unsafe` code outside `src/clock.rs` and `src/wait_windows.rs`, which call the operating system. Explain each use with a `SAFETY` comment.
 - No `unwrap`, `expect` or `panic!` outside tests. Return errors instead.
 - Public items need doc comments, with `# Errors` and `# Panics` sections where they apply, and examples that use `?`, not `unwrap`.
@@ -32,8 +33,6 @@ Thanks for your interest in takoz.
 By contributing, you agree that your work is licensed under the project's licence (MIT OR Apache-2.0) and that you follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## For maintainers
-
-One-time setup. Delete the checklists below once they are done.
 
 ### Releasing
 
