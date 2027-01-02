@@ -33,7 +33,7 @@
 //! Each scope is judged on its own time, without the scopes that ran inside it.
 //! Work handed to another thread or task counts as waiting here; measure it
 //! there to see it. Futures that run side by side inside a scope can together
-//! take longer than the scope. Its own time is then zero.
+//! take longer than the scope. Its own time is then only the work it did itself.
 //!
 //! # Accuracy
 //!
