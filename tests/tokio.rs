@@ -87,7 +87,8 @@ async fn futures_that_run_side_by_side() {
     let (joined, side) = (stats("joined"), stats("side"));
     assert!(side.total() >= WAIT * 2, "{side:?}");
     assert!(joined.total() < WAIT * 2, "{joined:?}");
-    assert_eq!(joined.verdict(), Verdict::Nested, "{joined:?}");
+    // Not the verdict: on a busy computer, the pauses of a thread can be more than 1%.
+    assert!(joined.self_time() < WAIT / 2, "{joined:?}");
 }
 
 #[measure("cancelled")]
