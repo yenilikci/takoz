@@ -3,7 +3,7 @@
 
 use std::future::poll_fn;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -57,6 +57,14 @@ fn spin() {
     while start.elapsed() < WORK {
         std::hint::spin_loop();
     }
+}
+
+/// Waits like for a lock. A channel would take the `unpark` that is for `block_on`.
+fn block(time: Duration) {
+    let (mutex, never) = (Mutex::new(()), Condvar::new());
+    let guard = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+    let (_guard, result) = never.wait_timeout_while(guard, time, |()| true).unwrap();
+    assert!(result.timed_out());
 }
 
 fn stats(name: &str) -> ScopeStats {
@@ -130,6 +138,84 @@ fn work_beside_a_suspended_future_is_cpu_time() {
         assert_ne!(stats.verdict(), takoz::Verdict::Nested, "{stats:?}");
         assert!(stats.cpu_share() > 0.25, "{stats:?}");
     }
+}
+
+/// Waits for both at the same time.
+async fn both(a: impl Future<Output = ()>, b: impl Future<Output = ()>) {
+    let (mut a, mut b) = (pin!(a), pin!(b));
+    let mut done = (false, false);
+    poll_fn(|cx| {
+        done.0 = done.0 || a.as_mut().poll(cx).is_ready();
+        done.1 = done.1 || b.as_mut().poll(cx).is_ready();
+        if done == (true, true) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
+}
+
+#[test]
+fn futures_side_by_side_leave_the_rest_to_their_parent() {
+    block_on(future("around both", async {
+        sleep(WORK).await;
+        both(future("left", sleep(WORK)), future("right", sleep(WORK))).await;
+    }));
+    let around = stats("around both");
+    assert!(around.self_time() >= WORK * 9 / 10, "{around:?}");
+    assert!(
+        around.self_time() <= around.total().saturating_sub(WORK * 9 / 10),
+        "{around:?}"
+    );
+    assert_eq!(around.verdict(), takoz::Verdict::Waiting, "{around:?}");
+}
+
+#[test]
+fn blocking_beside_a_suspended_future_is_waiting() {
+    block_on(future("blocking future", async {
+        both(future("beside blocking", sleep(WORK)), async {
+            block(WORK);
+        })
+        .await;
+    }));
+    let stats = stats("blocking future");
+    assert!(stats.self_time() >= WORK, "{stats:?}");
+    assert_eq!(stats.verdict(), takoz::Verdict::Waiting, "{stats:?}");
+}
+
+/// Elsewhere takoz cannot tell a sleep from a runtime that waits for the future.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn a_sleep_beside_a_suspended_future_is_waiting() {
+    {
+        let _scope = scope("sleepy scope");
+        let mut inner = pin!(future("beside a sleep", sleep(WORK * 4)));
+        block_on(poll_fn(|cx| {
+            assert!(inner.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        }));
+        thread::sleep(WORK * 2);
+        block_on(inner);
+    }
+    let stats = stats("sleepy scope");
+    assert!(stats.self_time() >= WORK, "{stats:?}");
+    assert!(stats.self_time() <= WORK * 3, "{stats:?}");
+    assert_eq!(stats.wait_reason(), Some(takoz::WaitReason::Sleep));
+}
+
+#[test]
+fn a_future_takes_no_time_from_before_it_came_in() {
+    let mut early = Box::pin(future("early", sleep(WORK)));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(early.as_mut().poll(&mut cx).is_pending());
+    {
+        let _scope = scope("ends a future");
+        block(WORK * 2);
+        block_on(early);
+    }
+    let stats = stats("ends a future");
+    assert!(stats.self_time() >= WORK * 2, "{stats:?}");
 }
 
 #[test]

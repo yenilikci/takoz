@@ -30,6 +30,10 @@ impl Waits {
         self.0[reason as usize] += time;
     }
 
+    pub(crate) fn get(&self, reason: WaitReason) -> Duration {
+        self.0[reason as usize]
+    }
+
     pub(crate) fn merge(&mut self, other: Self) {
         for (into, from) in self.0.iter_mut().zip(other.0) {
             *into += from;

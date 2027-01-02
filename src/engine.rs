@@ -2,7 +2,9 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::mem::take;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -46,8 +48,9 @@ struct Frame {
     own: Spent,
     /// Time in the frames inside this one.
     inner: Spent,
-    /// Time between the polls of the futures that ended inside this frame.
-    inner_suspended: Duration,
+    /// Waiting that counts for the suspended futures inside, not for this frame.
+    covered: Duration,
+    suspended: Suspended,
     waits: Waits,
     /// Whether this is one poll of a future.
     poll: bool,
@@ -64,14 +67,17 @@ impl Spent {
         self.wall += other.wall;
         self.cpu += other.cpu;
     }
+}
 
-    /// Leaves out the time that futures inside were suspended. Only waiting can
-    /// be waiting for them: what ran beside them is still its own work.
-    fn without(self, suspended: Duration) -> Self {
-        Self {
-            wall: self.wall.saturating_sub(suspended).max(self.cpu),
-            cpu: self.cpu,
-        }
+/// How many futures inside a frame have been polled and are not done. A future can move to
+/// another thread, so it takes a share of this with it. `None` until there is one.
+#[derive(Default)]
+struct Suspended(Option<Arc<AtomicUsize>>);
+
+impl Suspended {
+    fn any(&self) -> bool {
+        let count = self.0.as_ref();
+        count.is_some_and(|count| count.load(Ordering::Relaxed) > 0)
     }
 }
 
@@ -99,11 +105,15 @@ impl ThreadState {
         let cpu = clock::thread_cpu_time();
         let (resumed, resumed_cpu) = self.resumed;
         self.resumed.1 = cpu;
+        let covered = self.waits_for_future();
         if let Some(frame) = self.open.last_mut() {
             let wall = now - resumed;
             // The CPU time includes some measuring, so it can be the larger one.
             let cpu = cpu.saturating_sub(resumed_cpu).min(wall);
             frame.own.add(Spent { wall, cpu });
+            if covered {
+                frame.covered += wall.saturating_sub(cpu);
+            }
         }
         now
     }
@@ -115,7 +125,7 @@ impl ThreadState {
     }
 
     /// Opens a frame. Call it in a pause.
-    fn open(&mut self, name: &'static str, poll: bool) -> u64 {
+    fn open(&mut self, name: &'static str, poll: bool, suspended: Suspended) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         self.collect_waits(true);
@@ -124,7 +134,8 @@ impl ThreadState {
             name,
             own: Spent::default(),
             inner: Spent::default(),
-            inner_suspended: Duration::ZERO,
+            covered: Duration::ZERO,
+            suspended,
             waits: Waits::default(),
             poll,
         });
@@ -135,9 +146,24 @@ impl ThreadState {
     /// that frame changes; `open` says whether there is one afterwards.
     fn collect_waits(&mut self, open: bool) {
         let waits = self.probe.take(open);
+        let covered = self.waits_for_future();
         if let Some(frame) = self.open.last_mut() {
-            frame.waits.merge(waits);
+            if covered {
+                // No runtime sleeps until a future is ready, so this was the frame itself.
+                let slept = waits.get(WaitReason::Sleep).min(frame.covered);
+                frame.covered -= slept;
+                frame.waits.add(WaitReason::Sleep, slept);
+            } else {
+                frame.waits.merge(waits);
+            }
         }
+    }
+
+    /// Whether waiting in the innermost frame counts for a future inside it. Not inside a
+    /// poll: a runtime lets that end to wait.
+    fn waits_for_future(&self) -> bool {
+        let frame = self.open.last();
+        frame.is_some_and(|frame| frame.suspended.any()) && !self.open.iter().any(|f| f.poll)
     }
 
     /// Closes a frame. Returns it, its whole elapsed time and for how long it
@@ -240,7 +266,7 @@ impl ScopeId {
     pub(crate) fn open(name: &'static str) -> Self {
         Self(with_thread(|thread| {
             thread.pause();
-            let id = thread.open(name, false);
+            let id = thread.open(name, false, Suspended::default());
             thread.resume();
             id
         }))
@@ -253,7 +279,10 @@ impl Drop for ScopeId {
         with_thread(|thread| {
             thread.pause();
             if let Some((frame, total, blocked)) = thread.close(id) {
-                let own = frame.own.without(frame.inner_suspended);
+                let own = Spent {
+                    wall: frame.own.wall.saturating_sub(frame.covered),
+                    cpu: frame.own.cpu,
+                };
                 thread.record(frame.name, total, own, frame.waits, blocked);
             }
             thread.resume();
@@ -290,9 +319,13 @@ struct Task {
     /// Elapsed time in the polls.
     polled: Duration,
     /// Elapsed time between the polls.
-    suspended: Duration,
+    between: Duration,
+    /// The part of it in which a future inside was suspended too.
+    covered: Duration,
     own: Spent,
-    inner_suspended: Duration,
+    suspended: Suspended,
+    /// The frames around the last poll, which wait for this future until the next one.
+    around: Vec<Arc<AtomicUsize>>,
     waits: Waits,
     blocked: Duration,
 }
@@ -300,30 +333,39 @@ struct Task {
 impl Task {
     fn poll(&mut self) -> TaskPoll<'_> {
         let id = with_thread(|thread| {
-            self.suspended += thread.pause().saturating_duration_since(self.since);
-            let id = thread.open(self.name, true);
+            let between = thread.pause().saturating_duration_since(self.since);
+            self.between += between;
+            if self.suspended.any() {
+                self.covered += between;
+            }
+            let id = thread.open(self.name, true, take(&mut self.suspended));
+            self.leave();
             thread.resume();
             id
         });
         TaskPoll { task: self, id }
     }
+
+    /// Nothing waits for this future any more.
+    fn leave(&mut self) {
+        for count in self.around.drain(..) {
+            count.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
 }
 
 impl Drop for Task {
     fn drop(&mut self) {
-        let own_suspended = self.suspended.saturating_sub(self.inner_suspended);
-        self.waits.add(WaitReason::Async, own_suspended);
+        let suspended = self.between.saturating_sub(self.covered);
+        self.waits.add(WaitReason::Async, suspended);
         let own = Spent {
-            wall: self.own.wall + self.suspended,
+            wall: self.own.wall + suspended,
             cpu: self.own.cpu,
         };
-        let own = own.without(self.inner_suspended);
+        self.leave();
         with_thread(|thread| {
             thread.pause();
-            if let Some(frame) = thread.open.last_mut() {
-                frame.inner_suspended += self.suspended;
-            }
-            let total = self.polled + self.suspended;
+            let total = self.polled + self.between;
             thread.record(self.name, total, own, self.waits, self.blocked);
             thread.resume();
         });
@@ -344,9 +386,14 @@ impl Drop for TaskPoll<'_> {
             if let Some((frame, polled, blocked)) = thread.close(id) {
                 self.task.polled += polled;
                 self.task.own.add(frame.own);
-                self.task.inner_suspended += frame.inner_suspended;
+                self.task.suspended = frame.suspended;
                 self.task.waits.merge(frame.waits);
                 self.task.blocked += blocked;
+            }
+            for frame in &mut thread.open {
+                let count = frame.suspended.0.get_or_insert_default();
+                count.fetch_add(1, Ordering::Relaxed);
+                self.task.around.push(Arc::clone(count));
             }
             self.task.since = thread.resume();
         });
@@ -366,9 +413,11 @@ impl<'a, F: Future> Running<'a, F> {
                 name,
                 since: Instant::now(),
                 polled: Duration::ZERO,
-                suspended: Duration::ZERO,
+                between: Duration::ZERO,
+                covered: Duration::ZERO,
                 own: Spent::default(),
-                inner_suspended: Duration::ZERO,
+                suspended: Suspended::default(),
+                around: Vec::new(),
                 waits: Waits::default(),
                 blocked: Duration::ZERO,
             },

@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - Work that runs beside a suspended future is no longer left out of the time of its scope. The report called such a scope `nested`, even when it burned CPU all the time.
+- The same for waiting: a scope or future that waits for something else beside a suspended future, such as a lock, has that as its own time. Futures that are suspended side by side count once for what is around them, and only from when they came in.
 
 ## [0.1.1] - 2027-01-01
 
