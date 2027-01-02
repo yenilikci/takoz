@@ -1,6 +1,6 @@
 [package]
 name = "takoz"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 # Oldest Rust this crate supports; scripts/check.sh checks it. 1.85 is the first with
 # edition 2024. Raise it only when you need a newer feature: the resolver

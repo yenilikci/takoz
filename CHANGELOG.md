@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.2] - 2027-01-02
+
 ### Fixed
 
 - Work that runs beside a suspended future is no longer left out of the time of its scope. The report called such a scope `nested`, even when it burned CPU all the time.
