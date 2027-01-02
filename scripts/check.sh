@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-install="cargo install --locked cargo-deny@0.22.2 typos-cli@1.53.0"
-for tool in cargo-deny typos; do
+install="cargo install --locked cargo-deny@0.22.2 typos-cli@1.53.0 cargo-llvm-cov@0.9.4"
+for tool in cargo-deny cargo-llvm-cov typos; do
   command -v "$tool" > /dev/null || { echo "Missing $tool. Install the tools with: $install"; exit 1; }
 done
 
@@ -16,7 +16,8 @@ export CARGO_BUILD_WARNINGS=deny
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked
-cargo test --workspace --all-features --locked
+scripts/coverage.sh --workspace
+cargo test --workspace --doc --all-features --locked
 # With the `enabled` feature off.
 cargo clippy --no-default-features --lib --test disabled --locked
 cargo test --no-default-features --test disabled --locked
